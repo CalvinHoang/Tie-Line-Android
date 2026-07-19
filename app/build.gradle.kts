@@ -36,6 +36,13 @@ android {
             it.useJUnit()
         }
     }
+
+    // AGP 8.8's bundled Compose detector cannot read Kotlin 2.2 metadata and
+    // crashes before reporting. Keep the rest of lint enabled until AGP's
+    // kotlinx-metadata reader catches up.
+    lint {
+        disable += "CoroutineCreationDuringComposition"
+    }
 }
 
 dependencies {
@@ -45,6 +52,7 @@ dependencies {
 
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0")
+    implementation("androidx.datastore:datastore-preferences:1.1.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
@@ -59,4 +67,3 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
-
