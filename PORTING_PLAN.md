@@ -2,6 +2,10 @@
 
 Source baseline: `CalvinHoang/Tie-Line` `master` at `4e4e35333a447229e8bd73c66c39a572d17d39e0`.
 
+## Native-only constraint
+
+This is a completely native Android implementation. Production code must use Kotlin and Jetpack Compose with Android-native persistence, lifecycle, accessibility, and input handling. WebView, bundled web assets, JavaScript runtimes, and hybrid wrappers are not acceptable parity mechanisms.
+
 ## Parity contract
 
 The Android app should preserve the web release's scientific and game contract:
@@ -44,4 +48,3 @@ Android-native adaptations are expected for lifecycle persistence, system back, 
 - Play Store name/icon/signing ownership.
 - Whether a given seed must produce pixel-identical geometry across web and Android, or only equivalent deterministic Android output. The port currently plans strict golden-seed parity where practical.
 - Whether web statistics/saves ever need migration; the current assumption is a fresh, offline Android profile.
-

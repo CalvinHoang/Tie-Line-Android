@@ -1,0 +1,125 @@
+package com.calvinhoang.tieline.game
+
+import android.content.Context
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.calvinhoang.tieline.core.ConstructionState
+import com.calvinhoang.tieline.core.Difficulty
+import com.calvinhoang.tieline.core.pauseTimer
+import com.calvinhoang.tieline.core.resumeTimer
+import kotlinx.coroutines.flow.first
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.ObjectInputStream
+import java.io.ObjectOutputStream
+import java.io.Serializable
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Base64
+
+private val Context.tieLineDataStore by preferencesDataStore(name = "tie_line_full_1")
+
+data class GameSettings(
+    val theme: String = "light",
+    val reducedMotion: Boolean = false,
+    val leftHanded: Boolean = false,
+) : Serializable
+
+data class SolveRecord(
+    val puzzleId: String,
+    val seed: UInt,
+    val difficulty: Difficulty,
+    val family: String,
+    val outcome: String,
+    val scored: Boolean,
+    val noError: Boolean,
+    val elapsedMilliseconds: Long,
+    val submissions: Int,
+    val completedAt: String,
+) : Serializable
+
+data class PlayerProfile(
+    val version: Int = 1,
+    val lastDifficulty: Difficulty = "normal",
+    val onboardingComplete: Boolean = false,
+    val settings: GameSettings = GameSettings(),
+    val history: List<SolveRecord> = emptyList(),
+) : Serializable
+
+fun defaultProfile() = PlayerProfile()
+
+private fun encode(value: Serializable): String {
+    val bytes = ByteArrayOutputStream().use { buffer ->
+        ObjectOutputStream(buffer).use { it.writeObject(value) }
+        buffer.toByteArray()
+    }
+    return Base64.getEncoder().encodeToString(bytes)
+}
+
+private inline fun <reified T> decode(value: String?): T? = try {
+    if (value == null) null else ObjectInputStream(ByteArrayInputStream(Base64.getDecoder().decode(value))).use { it.readObject() as? T }
+} catch (_: Exception) {
+    null
+}
+
+/** Native DataStore equivalent of game/persistence.ts. */
+class GamePersistence(context: Context) {
+    private val store = context.applicationContext.tieLineDataStore
+    private val profileKey = stringPreferencesKey("profile")
+    private fun constructionKey(difficulty: Difficulty) = stringPreferencesKey("construction:$difficulty")
+    private fun seedKey(difficulty: Difficulty) = stringPreferencesKey("seed:$difficulty")
+
+    suspend fun loadProfile(): PlayerProfile {
+        val stored = runCatching { decode<PlayerProfile>(store.data.first()[profileKey]) }.getOrNull()
+        if (stored == null || stored.version != 1) return defaultProfile()
+        return stored.copy(lastDifficulty = if (stored.lastDifficulty == "advanced") "hard" else stored.lastDifficulty)
+    }
+
+    suspend fun saveProfile(profile: PlayerProfile) {
+        runCatching { store.edit { it[profileKey] = encode(profile.copy(history = profile.history.takeLast(200))) } }
+    }
+
+    suspend fun saveConstruction(state: ConstructionState, difficulty: Difficulty = "normal", now: Long = System.currentTimeMillis()) {
+        runCatching { store.edit { it[constructionKey(difficulty)] = encode(pauseTimer(state, now)) } }
+    }
+
+    suspend fun hasResumableConstruction(difficulty: Difficulty = "normal"): Boolean = runCatching {
+        decode<ConstructionState>(store.data.first()[constructionKey(difficulty)])?.let(::constructionHasProgress) == true
+    }.getOrDefault(false)
+
+    suspend fun loadConstruction(puzzleId: String, difficulty: Difficulty = "normal", now: Long = System.currentTimeMillis()): ConstructionState? = runCatching {
+        decode<ConstructionState>(store.data.first()[constructionKey(difficulty)])
+            ?.takeIf { it.version == 2 && it.puzzleId == puzzleId }
+            ?.let { resumeTimer(it, now) }
+    }.getOrNull()
+
+    suspend fun clearConstruction(difficulty: Difficulty = "normal") {
+        runCatching { store.edit { it.remove(constructionKey(difficulty)) } }
+    }
+
+    suspend fun loadPuzzleSeed(difficulty: Difficulty = "normal"): UInt? = runCatching {
+        store.data.first()[seedKey(difficulty)]?.toULongOrNull()?.takeIf { it <= UInt.MAX_VALUE.toULong() }?.toUInt()
+    }.getOrNull()
+
+    suspend fun savePuzzleSeed(seed: UInt, difficulty: Difficulty = "normal") {
+        runCatching { store.edit { it[seedKey(difficulty)] = seed.toString() } }
+    }
+}
+
+fun constructionHasProgress(state: ConstructionState): Boolean {
+    if (state.solved || state.revealed || (state.metrics.scoredAttemptEnded && !state.metrics.continuingUnscored)) return false
+    return state.metrics.submitCount > 0 || state.metrics.pointMoveCount > 0 || state.metrics.geometryDeleteCount > 0 ||
+        state.metrics.phaseDeleteCount > 0 || state.metrics.undoCount > 0 || state.cells.any { it.phaseOrder.isNotEmpty() }
+}
+
+fun currentStreak(history: List<SolveRecord>, today: LocalDate = LocalDate.now()): Int {
+    val dates = history.asSequence().filter { it.outcome == "solved" && it.scored }.mapNotNull {
+        runCatching { Instant.parse(it.completedAt).atZone(ZoneId.systemDefault()).toLocalDate() }.getOrNull()
+    }.toSet()
+    var cursor = today; var streak = 0
+    while (cursor in dates) { streak += 1; cursor = cursor.minusDays(1) }
+    return streak
+}
