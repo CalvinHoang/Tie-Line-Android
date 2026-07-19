@@ -28,3 +28,16 @@ fun zoomViewportAt(
     )
 }
 
+fun panViewport(
+    viewport: ViewportState,
+    deltaX: Double,
+    deltaY: Double,
+    maximumScale: Double = 3.0,
+): ViewportState = constrainViewport(
+    viewport.copy(
+        translateX = viewport.translateX + deltaX,
+        translateY = viewport.translateY + deltaY,
+    ),
+    maximumScale,
+)
+

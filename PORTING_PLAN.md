@@ -29,18 +29,21 @@ Android-native adaptations are expected for lifecycle persistence, system back, 
    - Tap-to-label, erase, undo, clear, timer, and semantic submit.
    - Geometry and validation unit tests.
 2. **Core parity**
-   - Port the complete schema, face extraction, label placement, editor reducer, and viewport transforms.
-   - Add saved-state fixtures shared with the TypeScript implementation.
+   - Complete: schema, face extraction, label placement, editor reducer, and viewport transforms.
+   - In progress: saved-state fixtures shared with the TypeScript implementation.
 3. **Generator parity**
    - Port Easy families, then the shared Normal/Hard grammar.
-   - Port topology, phase-equilibria, and thermodynamic audits.
-   - Run cross-language golden-seed parity tests.
+   - Complete: topology, phase-equilibria, and local thermodynamic audit implementations are translated.
+   - In progress: expand the source invalid-case assertion matrix and generated-seed sweep.
+   - In progress: full-round cross-language fingerprints are generated for the initial six-seed Easy/Normal/Hard fixture set; final combined-suite verification is pending.
 4. **Product shell**
-   - Home/resume flow, onboarding, rules, settings, statistics, reveal/continue/new flow.
-   - DataStore persistence and lifecycle-safe timer.
+   - Complete: home/resume flow, onboarding, rules catalog, settings, statistics, and reveal/continue/new/study flow.
+   - Complete: DataStore persistence and lifecycle-safe timer.
 5. **Release hardening**
    - TalkBack semantics, dynamic text, reduced motion, left-handed controls, phone/tablet layouts.
-   - Instrumented gesture tests, performance profiling, signing, and GitHub Actions.
+   - In progress: TalkBack semantics, dynamic text, reduced motion, left-handed controls, and phone/tablet layouts.
+   - Complete: initial Compose instrumentation suite, API 35 emulator QA, and GitHub Actions.
+   - Pending: instrumented multi-touch gesture tests, performance profiling, and signing.
 
 ## Decisions needed before release, not before porting
 

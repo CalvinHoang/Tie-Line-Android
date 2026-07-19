@@ -3,5 +3,6 @@
 local.properties
 build/
 **/build/
+.source-vite-cache/
 *.iml
 

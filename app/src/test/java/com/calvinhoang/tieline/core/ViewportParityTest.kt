@@ -19,5 +19,16 @@ class ViewportParityTest {
     @Test fun translationIsClampedToScaledViewbox() {
         assertEquals(ViewportState(2.0, -1000.0, 0.0), constrainViewport(ViewportState(2.0, -5000.0, 100.0), 3.0))
     }
+
+    @Test fun panUsesSourceViewboxCoordinatesAndRemainsClamped() {
+        assertEquals(
+            ViewportState(2.0, -300.0, -450.0),
+            panViewport(ViewportState(2.0, -400.0, -400.0), 100.0, -50.0),
+        )
+        assertEquals(
+            ViewportState(2.0, 0.0, -1000.0),
+            panViewport(ViewportState(2.0, -20.0, -990.0), 100.0, -100.0),
+        )
+    }
 }
 

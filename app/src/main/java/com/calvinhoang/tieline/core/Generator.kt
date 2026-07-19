@@ -335,8 +335,8 @@ fun generateSolidMiscibilityRound(seed: UInt, difficulty: Difficulty = "normal",
     if (includeSpinodal) {
         val innerLeft = leftX + (criticalX - leftX) * .46; val innerRight = rightX - (rightX - criticalX) * .46
         points += HiddenPointSolution("solid-spinodal-left", point(innerLeft, 0.0)); points += HiddenPointSolution("solid-spinodal-right", point(innerRight, 0.0))
-        curves += SolutionCurve("solid-spinodal-left", "solid-consolute", bowedControl(point(innerLeft, 0.0), point(criticalX.toDouble(), criticalT.toDouble()), 1.0, .32), "spinodal-left", "stability-guide", fieldBoundary = false)
-        curves += SolutionCurve("solid-consolute", "solid-spinodal-right", bowedControl(point(innerRight, 0.0), point(criticalX.toDouble(), criticalT.toDouble()), 1.0, .32), "spinodal-right", "stability-guide", fieldBoundary = false)
+        curves += SolutionCurve("solid-spinodal-left", "solid-consolute", bowedControl(point(innerLeft, 0.0), point(criticalX.toDouble(), criticalT.toDouble()), 1.0, .32), "solid-spinodal-left", fieldBoundary = false)
+        curves += SolutionCurve("solid-consolute", "solid-spinodal-right", bowedControl(point(innerRight, 0.0), point(criticalX.toDouble(), criticalT.toDouble()), 1.0, .32), "solid-spinodal-right", fieldBoundary = false)
     }
     var solution = HiddenSolution("$difficulty-solid-${if (includeSpinodal) "spinodal" else "miscibility-gap"}-v1-$seed", points, curves, emptyList(), emptyList())
     solution = solution.copy(expectedFields = deriveExpectedFields(solution, { label, boundaries -> when {
@@ -351,8 +351,8 @@ fun generateSolidMiscibilityRound(seed: UInt, difficulty: Difficulty = "normal",
     } }, 4))
     val inventory = listOf(
         PhaseDefinition("L", "L", "Liquid", "liquid", true),
-        PhaseDefinition("alpha", "α₁", "Alpha-rich solid-solution composition", "terminal-solid", true, phaseFamilyId = "solid-solution"),
-        PhaseDefinition("beta", "α₂", "Beta-rich solid-solution composition", "terminal-solid", true, phaseFamilyId = "solid-solution"),
+        PhaseDefinition("alpha", "α₁", "Alpha-rich solid-solution composition", "terminal-solid", true),
+        PhaseDefinition("beta", "α₂", "Beta-rich solid-solution composition", "terminal-solid", true),
     )
     val family = if (includeSpinodal) "solid-spinodal" else "solid-miscibility-gap"
     val (puzzle, normalized) = preparePuzzle(seed, difficulty, if (includeSpinodal) "Solid spinodal inside a miscibility gap" else "Solid miscibility gap", solution, inventory)

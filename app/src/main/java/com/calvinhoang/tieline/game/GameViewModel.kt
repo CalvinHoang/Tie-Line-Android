@@ -6,41 +6,356 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
-import com.calvinhoang.tieline.core.*
+import com.calvinhoang.tieline.core.ConstructionState
+import com.calvinhoang.tieline.core.Difficulty
+import com.calvinhoang.tieline.core.GeneratedRound
+import com.calvinhoang.tieline.core.PointerPosition
+import com.calvinhoang.tieline.core.ViewportState
+import com.calvinhoang.tieline.core.activeMilliseconds
+import com.calvinhoang.tieline.core.clearPhaseLabels
+import com.calvinhoang.tieline.core.createLabelingState
+import com.calvinhoang.tieline.core.createPuzzleSeed
+import com.calvinhoang.tieline.core.expectedLabels
+import com.calvinhoang.tieline.core.generateRound
+import com.calvinhoang.tieline.core.maximumViewportScale
+import com.calvinhoang.tieline.core.pauseTimer
+import com.calvinhoang.tieline.core.pointInPolygon
+import com.calvinhoang.tieline.core.resumeTimer
+import com.calvinhoang.tieline.core.sameLogicalPoint
+import com.calvinhoang.tieline.core.setTool
+import com.calvinhoang.tieline.core.togglePhaseInCell
+import com.calvinhoang.tieline.core.validateSubmit
+import com.calvinhoang.tieline.core.zoomViewportAt
 import kotlinx.coroutines.launch
+import java.time.Instant
+
+private val difficulties: List<Difficulty> = listOf("easy", "normal", "hard")
 
 data class GameUiState(
-    val profile: PlayerProfile = defaultProfile(), val difficulty: Difficulty = "normal", val round: GeneratedRound? = null,
-    val construction: ConstructionState? = null, val atHome: Boolean = true, val panel: String? = null, val feedback: String? = null,
+    val profile: PlayerProfile = defaultProfile(),
+    val difficulty: Difficulty = "normal",
+    val round: GeneratedRound? = null,
+    val construction: ConstructionState? = null,
+    val atHome: Boolean = true,
+    val panel: String? = null,
+    val feedback: String? = null,
+    val resumableDifficulties: Set<Difficulty> = emptySet(),
+    val studyingResult: Boolean = false,
+    val foreground: Boolean = true,
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
-    private val persistence = GamePersistence(application); private val undo = ArrayDeque<ConstructionState>()
-    var state by mutableStateOf(GameUiState()); private set
+    private val persistence = GamePersistence(application)
+    private val undo = ArrayDeque<ConstructionState>()
 
-    init { viewModelScope.launch { val profile = persistence.loadProfile(); val seed = persistence.loadPuzzleSeed(profile.lastDifficulty) ?: createPuzzleSeed().also { persistence.savePuzzleSeed(it, profile.lastDifficulty) }; val round = generateRound(seed, profile.lastDifficulty); state = state.copy(profile = profile, difficulty = profile.lastDifficulty, round = round) } }
+    var state by mutableStateOf(GameUiState())
+        private set
 
-    fun cycleDifficulty(delta: Int) { val values = listOf("easy", "normal", "hard"); val index = values.indexOf(state.difficulty); state = state.copy(difficulty = values[(index + delta + values.size) % values.size]) }
-    fun openPanel(value: String) { state = state.copy(panel = value) }
-    fun closePanel() { state = state.copy(panel = null) }
-    fun start(resume: Boolean = false) = viewModelScope.launch {
-        val seed = if (resume) persistence.loadPuzzleSeed(state.difficulty) else createPuzzleSeed().also { persistence.clearConstruction(state.difficulty); persistence.savePuzzleSeed(it, state.difficulty) }
-        val round = generateRound(seed ?: createPuzzleSeed(), state.difficulty); val construction = if (resume) persistence.loadConstruction(round.puzzle.id, state.difficulty) else null
-        val profile = state.profile.copy(lastDifficulty = state.difficulty); persistence.saveProfile(profile); undo.clear()
-        state = state.copy(profile = profile, round = round, construction = construction ?: createLabelingState(round.puzzle, round.solution), atHome = false, panel = null)
+    init {
+        viewModelScope.launch {
+            val profile = persistence.loadProfile()
+            val seed = persistence.loadPuzzleSeed(profile.lastDifficulty)
+                ?: createPuzzleSeed().also { persistence.savePuzzleSeed(it, profile.lastDifficulty) }
+            val round = generateRound(seed, profile.lastDifficulty)
+            state = state.copy(
+                profile = profile,
+                difficulty = profile.lastDifficulty,
+                round = round,
+                resumableDifficulties = loadResumableDifficulties(),
+            )
+        }
     }
-    fun goHome() { state.construction?.let { current -> viewModelScope.launch { persistence.saveConstruction(current, state.difficulty) } }; state = state.copy(atHome = true, panel = null) }
-    fun finishOnboarding() { val profile = state.profile.copy(onboardingComplete = true); state = state.copy(profile = profile); viewModelScope.launch { persistence.saveProfile(profile) } }
-    private fun commit(block: (ConstructionState) -> ConstructionState) { val current = state.construction ?: return; val next = block(current); if (next == current) return; undo += current; if (undo.size > 80) undo.removeFirst(); state = state.copy(construction = next); viewModelScope.launch { persistence.saveConstruction(next, state.difficulty) } }
-    fun selectPhase(id: String) { state.construction?.let { state = state.copy(construction = setTool(it, "label").copy(activePhaseId = id)) } }
-    fun toggleErase() { state.construction?.let { state = state.copy(construction = setTool(it, if (it.activeTool == "erase") "label" else "erase")) } }
-    fun tapField(id: String) { val round = state.round ?: return; commit { current -> if (current.activeTool == "erase") current.copy(cells = current.cells.map { if (it.id == id) it.copy(phaseOrder = emptyList()) else it }) else togglePhaseInCell(current, id, current.activePhaseId ?: round.puzzle.diagramLabels.first().id, round.puzzle.diagramLabels.map { it.id }) } }
-    fun clear() = commit(::clearPhaseLabels)
-    fun undo() { val prior = undo.removeLastOrNull() ?: return; state = state.copy(construction = prior.copy(metrics = prior.metrics.copy(undoCount = prior.metrics.undoCount + 1))) }
-    fun submit() { val round = state.round ?: return; val current = state.construction ?: return; val result = validateSubmit(current, round.puzzle, round.solution); commit { value ->
-        if (result.status == "solved") pauseTimer(value).copy(solved = true, lastSubmitStatus = "solved", metrics = value.metrics.copy(submitCount = value.metrics.submitCount + 1))
-        else { val last = !value.metrics.continuingUnscored && value.metrics.submissionsRemaining <= 1; (if (last) pauseTimer(value) else value).copy(lastSubmitStatus = if (last) "failed-scored-attempt" else result.status, metrics = value.metrics.copy(submitCount = value.metrics.submitCount + 1, submissionsRemaining = if (value.metrics.continuingUnscored) value.metrics.submissionsRemaining else maxOf(0, value.metrics.submissionsRemaining - 1), scoredAttemptEnded = last)) }
-    } }
-    fun continueUnscored() { state.construction?.let { state = state.copy(construction = resumeTimer(it.copy(metrics = it.metrics.copy(continuingUnscored = true)))) } }
-    fun reveal() { val round = state.round ?: return; commit { current -> pauseTimer(current).copy(cells = current.cells.map { cell -> val field = round.solution.expectedFields.find { sameLogicalPoint(it.witnessPoint, cell.labelPoint) } ?: round.solution.expectedFields.find { pointInPolygon(it.witnessPoint, cell.polygon) }; cell.copy(phaseOrder = field?.let(::expectedLabels) ?: emptyList()) }, revealed = true) } }
+
+    private suspend fun loadResumableDifficulties(): Set<Difficulty> =
+        difficulties.filterTo(mutableSetOf()) { persistence.hasResumableConstruction(it) }
+
+    private fun failureOpen(value: GameUiState = state): Boolean = value.construction?.let {
+        it.metrics.scoredAttemptEnded && !it.metrics.continuingUnscored && !it.revealed
+    } == true
+
+    private fun completionOpen(value: GameUiState = state): Boolean =
+        value.construction?.solved == true && !value.studyingResult
+
+    private fun overlayOpen(value: GameUiState = state): Boolean =
+        value.atHome || value.panel != null || !value.profile.onboardingComplete || failureOpen(value) || completionOpen(value)
+
+    private fun synchronizeTimer(value: GameUiState): GameUiState {
+        val construction = value.construction ?: return value
+        val next = if (value.foreground && !overlayOpen(value)) resumeTimer(construction) else pauseTimer(construction)
+        return value.copy(construction = next)
+    }
+
+    private fun persistConstruction(construction: ConstructionState?) {
+        if (construction == null) return
+        val difficulty = state.difficulty
+        viewModelScope.launch { persistence.saveConstruction(construction, difficulty) }
+    }
+
+    private fun updateResumeFlag(construction: ConstructionState?) {
+        if (construction == null) return
+        state = state.copy(
+            resumableDifficulties = if (constructionHasProgress(construction)) {
+                state.resumableDifficulties + state.difficulty
+            } else {
+                state.resumableDifficulties - state.difficulty
+            },
+        )
+    }
+
+    fun cycleDifficulty(delta: Int) {
+        val current = difficulties.indexOf(state.difficulty)
+        state = state.copy(difficulty = difficulties[(current + delta + difficulties.size) % difficulties.size])
+    }
+
+    fun openPanel(value: String) {
+        state = synchronizeTimer(state.copy(panel = value))
+        persistConstruction(state.construction)
+    }
+
+    fun closePanel() {
+        state = synchronizeTimer(state.copy(panel = null))
+        persistConstruction(state.construction)
+    }
+
+    fun start(resume: Boolean = false) {
+        viewModelScope.launch {
+            val difficulty = state.difficulty
+            val previousSeed = state.round?.takeIf { it.difficulty == difficulty }?.seed
+            val seed = if (resume) {
+                persistence.loadPuzzleSeed(difficulty) ?: createPuzzleSeed()
+            } else {
+                generateSequence(::createPuzzleSeed).first { it != previousSeed }
+                    .also { persistence.clearConstruction(difficulty) }
+            }
+            persistence.savePuzzleSeed(seed, difficulty)
+            val round = generateRound(seed, difficulty)
+            val stored = if (resume) persistence.loadConstruction(round.puzzle.id, difficulty) else null
+            val construction = stored ?: createLabelingState(round.puzzle, round.solution)
+            val profile = state.profile.copy(lastDifficulty = difficulty)
+            undo.clear()
+            state = synchronizeTimer(
+                state.copy(
+                    profile = profile,
+                    round = round,
+                    construction = construction,
+                    atHome = false,
+                    panel = null,
+                    studyingResult = false,
+                    feedback = null,
+                ),
+            )
+            persistence.saveProfile(profile)
+            persistConstruction(state.construction)
+            updateResumeFlag(state.construction)
+        }
+    }
+
+    fun newPuzzle() {
+        start(resume = false)
+        state = state.copy(feedback = "New diagram generated")
+    }
+
+    fun goHome() {
+        state = synchronizeTimer(state.copy(atHome = true, panel = null, studyingResult = false))
+        persistConstruction(state.construction)
+        updateResumeFlag(state.construction)
+    }
+
+    fun setForeground(foreground: Boolean) {
+        if (state.foreground == foreground) return
+        state = synchronizeTimer(state.copy(foreground = foreground))
+        if (!foreground) persistConstruction(state.construction)
+    }
+
+    fun finishOnboarding() {
+        val profile = state.profile.copy(onboardingComplete = true)
+        state = synchronizeTimer(state.copy(profile = profile))
+        viewModelScope.launch { persistence.saveProfile(profile) }
+        persistConstruction(state.construction)
+    }
+
+    fun updateSettings(settings: GameSettings) {
+        val profile = state.profile.copy(settings = settings)
+        state = state.copy(profile = profile)
+        viewModelScope.launch { persistence.saveProfile(profile) }
+    }
+
+    fun consumeFeedback() {
+        if (state.feedback != null) state = state.copy(feedback = null)
+    }
+
+    private fun commit(block: (ConstructionState) -> ConstructionState) {
+        val current = state.construction ?: return
+        val next = block(current)
+        if (next == current) return
+        undo += current
+        if (undo.size > 80) undo.removeFirst()
+        state = state.copy(construction = next)
+        persistConstruction(next)
+        updateResumeFlag(next)
+    }
+
+    private fun updateTransient(block: (ConstructionState) -> ConstructionState) {
+        val current = state.construction ?: return
+        val next = block(current)
+        if (next == current) return
+        state = state.copy(construction = next)
+        persistConstruction(next)
+    }
+
+    fun selectPhase(id: String) = updateTransient { setTool(it, "label").copy(activePhaseId = id) }
+
+    fun toggleErase() = updateTransient {
+        setTool(it, if (it.activeTool == "erase") "label" else "erase")
+    }
+
+    fun tapField(id: String) {
+        val round = state.round ?: return
+        commit { current ->
+            if (current.activeTool == "erase") {
+                val removed = current.cells.firstOrNull { it.id == id }?.phaseOrder?.size ?: 0
+                if (removed == 0) current else current.copy(
+                    cells = current.cells.map { if (it.id == id) it.copy(phaseOrder = emptyList()) else it },
+                    metrics = current.metrics.copy(phaseDeleteCount = current.metrics.phaseDeleteCount + removed),
+                )
+            } else {
+                togglePhaseInCell(
+                    current,
+                    id,
+                    current.activePhaseId ?: round.puzzle.diagramLabels.first().id,
+                    round.puzzle.diagramLabels.map { it.id },
+                )
+            }
+        }
+    }
+
+    fun clear() {
+        commit(::clearPhaseLabels)
+        state = state.copy(feedback = "All labels cleared")
+    }
+
+    fun undo() {
+        val prior = undo.removeLastOrNull() ?: return
+        if (state.construction?.solved == true) return
+        val restored = prior.copy(metrics = prior.metrics.copy(undoCount = prior.metrics.undoCount + 1))
+        state = state.copy(construction = restored, feedback = "Undone")
+        persistConstruction(restored)
+        updateResumeFlag(restored)
+    }
+
+    fun setViewport(viewport: ViewportState) = updateTransient { it.copy(viewport = viewport) }
+
+    fun zoom(factor: Double, anchor: PointerPosition? = null) {
+        val round = state.round ?: return
+        updateTransient { current ->
+            current.copy(
+                viewport = zoomViewportAt(
+                    current.viewport,
+                    current.viewport.scale * factor,
+                    anchor ?: PointerPosition(500.0, 500.0),
+                    maximumViewportScale(round.puzzle.expectedFieldCount),
+                ),
+            )
+        }
+    }
+
+    fun resetViewport() = updateTransient { it.copy(viewport = ViewportState(1.0, 0.0, 0.0)) }
+
+    private fun addRecord(outcome: String, scored: Boolean, construction: ConstructionState) {
+        val round = state.round ?: return
+        val record = SolveRecord(
+            puzzleId = round.puzzle.id,
+            seed = round.seed,
+            difficulty = round.difficulty,
+            family = round.family,
+            outcome = outcome,
+            scored = scored,
+            noError = outcome == "solved" && construction.metrics.submitCount == 1,
+            elapsedMilliseconds = activeMilliseconds(construction),
+            submissions = construction.metrics.submitCount,
+            completedAt = Instant.now().toString(),
+        )
+        val profile = state.profile.withRecord(record)
+        state = state.copy(profile = profile)
+        viewModelScope.launch { persistence.saveProfile(profile) }
+    }
+
+    fun submit() {
+        val round = state.round ?: return
+        val current = state.construction ?: return
+        if (current.solved || current.revealed) return
+        val result = validateSubmit(current, round.puzzle, round.solution)
+        val submissions = current.metrics.submitCount + 1
+        val next = when {
+            result.status == "solved" -> {
+                val paused = pauseTimer(current)
+                paused.copy(
+                    solved = true,
+                    lastSubmitStatus = "solved",
+                    metrics = paused.metrics.copy(submitCount = submissions, solvedAt = Instant.now().toString()),
+                )
+            }
+            current.metrics.continuingUnscored -> current.copy(
+                lastSubmitStatus = result.status,
+                metrics = current.metrics.copy(submitCount = submissions),
+            )
+            else -> {
+                val lastAttempt = current.metrics.submissionsRemaining <= 1
+                val timed = if (lastAttempt) pauseTimer(current) else current
+                timed.copy(
+                    lastSubmitStatus = if (lastAttempt) "failed-scored-attempt" else result.status,
+                    metrics = timed.metrics.copy(
+                        submitCount = submissions,
+                        submissionsRemaining = (timed.metrics.submissionsRemaining - 1).coerceAtLeast(0),
+                        scoredAttemptEnded = lastAttempt,
+                    ),
+                )
+            }
+        }
+        commit { next }
+        state = synchronizeTimer(state.copy(
+            studyingResult = false,
+            feedback = when {
+                result.status == "solved" && current.metrics.continuingUnscored -> "Labels complete · unscored"
+                result.status == "solved" -> "Diagram solved"
+                next.metrics.scoredAttemptEnded -> "Scored attempt ended"
+                result.status == "incomplete" -> "Incomplete"
+                else -> "Not correct"
+            },
+        ))
+        persistConstruction(state.construction)
+        if (result.status == "solved" && !current.metrics.continuingUnscored) addRecord("solved", true, next)
+        else if (next.metrics.scoredAttemptEnded) addRecord("failed", true, next)
+    }
+
+    fun continueUnscored() {
+        val construction = state.construction ?: return
+        state = synchronizeTimer(
+            state.copy(
+                construction = construction.copy(metrics = construction.metrics.copy(continuingUnscored = true)),
+                feedback = "Continuing unscored",
+            ),
+        )
+        persistConstruction(state.construction)
+    }
+
+    fun reveal() {
+        val round = state.round ?: return
+        commit { current ->
+            pauseTimer(current).copy(
+                cells = current.cells.map { cell ->
+                    val field = round.solution.expectedFields.find { sameLogicalPoint(it.witnessPoint, cell.labelPoint) }
+                        ?: round.solution.expectedFields.find { pointInPolygon(it.witnessPoint, cell.polygon) }
+                    cell.copy(phaseOrder = field?.let(::expectedLabels) ?: emptyList())
+                },
+                revealed = true,
+                solved = false,
+            )
+        }
+        state = state.copy(studyingResult = true, feedback = "Solution revealed")
+    }
+
+    fun studyResult() {
+        state = state.copy(studyingResult = true)
+    }
 }
