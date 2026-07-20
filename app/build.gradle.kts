@@ -34,6 +34,7 @@ android {
     testOptions {
         unitTests.all {
             it.useJUnit()
+            it.systemProperty("golden.verbose", System.getProperty("golden.verbose") ?: "false")
         }
     }
 

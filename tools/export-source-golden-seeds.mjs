@@ -13,7 +13,9 @@ const server = await createServer({
 try {
   const { generateRound } = await server.ssrLoadModule("/src/domain/generator.ts");
   const cases = [
-    [0, "easy"], [1, "easy"], [42, "normal"], [20260719, "normal"], [7, "hard"], [4294967295, "hard"],
+    [0, "easy"], [1, "easy"], [2, "easy"], [3, "easy"], [5, "easy"], [11, "easy"], [97, "easy"], [1234, "easy"], [987654, "easy"], [2147483648, "easy"],
+    [4, "normal"], [6, "normal"], [8, "normal"], [13, "normal"], [42, "normal"], [77, "normal"], [31337, "normal"], [20260719, "normal"], [2147483647, "normal"], [4000000000, "normal"],
+    [7, "hard"], [9, "hard"], [10, "hard"], [21, "hard"], [99, "hard"], [555, "hard"], [8675309, "hard"], [123456789, "hard"], [3000000000, "hard"], [4294967295, "hard"],
   ];
   const fixed = (value) => Number(value).toFixed(6);
   const nullable = (value, transform = String) => value === undefined || value === null ? "~" : transform(value);

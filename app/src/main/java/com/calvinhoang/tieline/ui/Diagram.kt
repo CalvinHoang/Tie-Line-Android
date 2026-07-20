@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -23,10 +24,13 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.sp
 import com.calvinhoang.tieline.core.ConstructionState
 import com.calvinhoang.tieline.core.FRAME
@@ -46,6 +50,22 @@ import com.calvinhoang.tieline.core.pointInPolygon
 import com.calvinhoang.tieline.core.svgToLogical
 import com.calvinhoang.tieline.core.zoomViewportAt
 import kotlin.math.roundToInt
+
+// Phase family colors from src/app/styles.css (.phase-* rules). The light theme
+// overrides only the four var()-backed families; the literal hex families are shared.
+private val DarkPhasePalette = mapOf(
+    "L" to Color(0xFF62D8D6), "L1" to Color(0xFF62D8D6), "L2" to Color(0xFF83BFF0),
+    "alpha" to Color(0xFFEFD47D), "alpha1" to Color(0xFFEFD47D), "alpha2" to Color(0xFFF0A56E),
+    "beta" to Color(0xFFD6A0E5), "gamma" to Color(0xFFFF9F73), "delta" to Color(0xFF9BCF82),
+    "epsilon" to Color(0xFF75B8F0), "zeta" to Color(0xFFEE8DAC), "eta" to Color(0xFFD0A6FF),
+    "theta" to Color(0xFFF2C66D), "kappa" to Color(0xFF66D1B8), "lambda" to Color(0xFFD98F6F),
+    "betaPrime" to Color(0xFFB9A6F3),
+)
+private val LightPhasePalette = DarkPhasePalette + mapOf(
+    "L" to Color(0xFF1E5B66), "L1" to Color(0xFF1E5B66),
+    "alpha" to Color(0xFF7E5C10), "alpha1" to Color(0xFF7E5C10),
+    "beta" to Color(0xFF66406E), "gamma" to Color(0xFF96421A),
+)
 
 private data class BoardTransform(
     val size: Size,
@@ -187,10 +207,18 @@ fun PhaseDiagram(
 
         state.points.forEach { drawCircle(paper, 4.2f, board.screen(it.point)); drawCircle(ink, 3.0f, board.screen(it.point), style = Stroke(1.5f)) }
 
+        val darkTheme = paper.luminance() < 0.5f
+        val phasePalette = if (darkTheme) DarkPhasePalette else LightPhasePalette
+        val plusColor = if (darkTheme) Color(0xFFAAB2B8) else muted
         state.cells.filter { it.phaseOrder.isNotEmpty() }.forEach { cell ->
             val placement = fieldLabelPlacement(cell.polygon, cell.phaseOrder.size)
-            val symbols = cell.phaseOrder.mapNotNull { labels[it]?.symbol }
-            val value = if (placement.orientation == "vertical") symbols.joinToString("\n+\n") else symbols.joinToString(" + ")
+            val entries = cell.phaseOrder.mapNotNull { id -> labels[id]?.let { label -> Triple(id, label.symbol, label.colorPhaseId) } }
+            val value = buildAnnotatedString {
+                entries.forEachIndexed { index, (_, symbol, colorPhaseId) ->
+                    if (index > 0) withStyle(SpanStyle(color = plusColor)) { append(if (placement.orientation == "vertical") "\n+\n" else " + ") }
+                    withStyle(SpanStyle(color = phasePalette[colorPhaseId] ?: ink)) { append(symbol) }
+                }
+            }
             val measured = text.measure(
                 value,
                 TextStyle(accent, (16 * placement.scale).sp, fontWeight = FontWeight.SemiBold),
