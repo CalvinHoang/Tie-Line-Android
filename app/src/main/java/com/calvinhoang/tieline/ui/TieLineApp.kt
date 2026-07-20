@@ -1,81 +1,407 @@
 package com.calvinhoang.tieline.ui
 
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.calvinhoang.tieline.core.Difficulty
+import com.calvinhoang.tieline.core.DiagramLabelDefinition
 import com.calvinhoang.tieline.core.activeMilliseconds
 import com.calvinhoang.tieline.core.formatElapsed
+import com.calvinhoang.tieline.core.maximumViewportScale
 import com.calvinhoang.tieline.game.GameViewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+
+private data class DifficultyInfo(val id: Difficulty, val label: String, val detail: String)
+private val DIFFICULTIES = listOf(
+    DifficultyInfo("easy", "Easy", "Complete systems · simpler invariants"),
+    DifficultyInfo("normal", "Normal", "Composed systems · smaller reaction budget"),
+    DifficultyInfo("hard", "Hard", "Large systems · full invariant grammar"),
+)
 
 @Composable
 fun TieLineApp(game: GameViewModel = viewModel()) {
-    val ui = game.state; val round = ui.round
-    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        when {
-            round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-            ui.atHome -> HomeScreen(ui.difficulty, { game.cycleDifficulty(it) }, { game.start() }, game::openPanel)
-            else -> GameScreen(game)
+    val ui = game.state
+    val settings = ui.profile.settings
+    TieLineTheme(theme = settings.theme, reducedMotion = settings.reducedMotion) {
+        LifecycleTimerEffect(game)
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            when {
+                ui.round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                ui.atHome -> HomeScreen(game)
+                else -> GameScreen(game)
+            }
+
+            ui.panel?.let { GamePanel(it, ui.profile, game::updateSettings, game::closePanel) }
+            if (!ui.atHome && !ui.profile.onboardingComplete) OnboardingDialog(game)
+
+            ui.feedback?.let { message ->
+                LaunchedEffect(message) { delay(2_600); game.consumeFeedback() }
+                Box(Modifier.fillMaxSize().padding(bottom = 88.dp), contentAlignment = Alignment.BottomCenter) {
+                    Surface(shape = RoundedCornerShape(14.dp), tonalElevation = 8.dp, modifier = Modifier.semantics { contentDescription = message }) {
+                        Text(message, Modifier.padding(horizontal = 18.dp, vertical = 11.dp), fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
         }
-        ui.panel?.let { PanelDialog(it, game::closePanel) }
-        if (!ui.atHome && !ui.profile.onboardingComplete) AlertDialog(
-            onDismissRequest = {}, title = { Text("Label the phase diagram.") },
-            text = { Text("1. Choose a phase symbol.\n2. Tap every field where it belongs.\n3. Label each invariant line when one is present.") },
-            confirmButton = { Button(onClick = game::finishOnboarding) { Text("Start labelling") } },
+    }
+}
+
+@Composable
+private fun LifecycleTimerEffect(game: GameViewModel) {
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner, game) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> game.setForeground(true)
+                Lifecycle.Event.ON_STOP -> game.setForeground(false)
+                else -> Unit
+            }
+        }
+        owner.lifecycle.addObserver(observer)
+        game.setForeground(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        onDispose {
+            owner.lifecycle.removeObserver(observer)
+            game.setForeground(false)
+        }
+    }
+}
+
+@Composable
+private fun HomeScreen(game: GameViewModel) {
+    val ui = game.state
+    val info = DIFFICULTIES.first { it.id == ui.difficulty }
+    Box(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(28.dp).testTag("home-screen"),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            Modifier.fillMaxWidth().widthIn(max = 360.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text(
+                "TIE-LINE",
+                fontSize = 42.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 5.sp,
+                modifier = Modifier.semantics { heading() },
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { game.cycleDifficulty(-1) }, modifier = Modifier.semantics { contentDescription = "Previous difficulty" }.testTag("previous-difficulty")) { Text("‹", fontSize = 32.sp) }
+                Column(Modifier.width(230.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(info.label, style = MaterialTheme.typography.titleLarge)
+                    Text(info.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                }
+                IconButton(onClick = { game.cycleDifficulty(1) }, modifier = Modifier.semantics { contentDescription = "Next difficulty" }.testTag("next-difficulty")) { Text("›", fontSize = 32.sp) }
+            }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { game.start(resume = false) }, modifier = Modifier.fillMaxWidth().height(52.dp).testTag("start-button")) { Text("Start") }
+                if (ui.difficulty in ui.resumableDifficulties) {
+                    OutlinedButton(onClick = { game.start(resume = true) }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume-button")) { Text("Resume") }
+                } else {
+                    Spacer(Modifier.height(48.dp))
+                }
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                HomeAction("⚙", "Settings") { game.openPanel("settings") }
+                HomeAction("≡", "Rules") { game.openPanel("rules") }
+                HomeAction("●", "Statistics") { game.openPanel("statistics") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAction(glyph: String, label: String, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(52.dp).semantics { contentDescription = label }.testTag("home-${label.lowercase()}") ) {
+        Text(glyph, fontSize = 22.sp)
+    }
+}
+
+@Composable
+private fun GameScreen(game: GameViewModel) {
+    val ui = game.state
+    val round = ui.round ?: return
+    val state = ui.construction ?: return
+    val failureOpen = state.metrics.scoredAttemptEnded && !state.metrics.continuingUnscored && !state.revealed
+    val completionOpen = state.solved && !ui.studyingResult
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state.metrics.timerStartedAt) {
+        while (isActive && state.metrics.timerStartedAt != null) {
+            now = System.currentTimeMillis()
+            delay(1_000)
+        }
+    }
+    val elapsed = formatElapsed(activeMilliseconds(state, now))
+
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val compact = maxHeight < 620.dp
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            TopRail(game, elapsed, compact)
+            Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().padding(horizontal = if (ui.difficulty == "hard") 2.dp else 8.dp)) {
+                PhaseDiagram(
+                    puzzle = round.puzzle,
+                    state = state,
+                    onFieldTap = game::tapField,
+                    onViewportChange = game::setViewport,
+                    modifier = Modifier.fillMaxSize().testTag("phase-diagram"),
+                    interactionDisabled = failureOpen,
+                )
+            }
+            when {
+                state.revealed || (state.solved && ui.studyingResult) -> ReviewRail(game, if (state.revealed) "Solution shown" else "Diagram solved")
+                !state.solved && !state.revealed && !failureOpen -> ControlRail(game, compact)
+            }
+        }
+    }
+
+    if (failureOpen) FailureDialog(game, elapsed)
+    if (completionOpen) CompletionDialog(game, elapsed)
+}
+
+@Composable
+private fun TopRail(game: GameViewModel, elapsed: String, compact: Boolean) {
+    val ui = game.state
+    val state = ui.construction ?: return
+    val round = ui.round ?: return
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 8.dp, vertical = if (compact) 2.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(game::goHome, modifier = Modifier.semantics { contentDescription = "Main menu" }) { Text("‹", fontSize = 30.sp) }
+            if (!state.solved && !state.revealed && !state.metrics.scoredAttemptEnded) {
+                IconButton(game::clear, enabled = state.cells.any { it.phaseOrder.isNotEmpty() }, modifier = Modifier.semantics { contentDescription = "Clear all labels" }) { Text("≠", fontSize = 21.sp) }
+                IconButton(game::toggleErase, modifier = Modifier.semantics { contentDescription = "Erase labels" }) { Text("⌫", color = if (state.activeTool == "erase") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface, fontSize = 21.sp) }
+            }
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(elapsed, fontWeight = FontWeight.Bold, modifier = Modifier.semantics { contentDescription = "Elapsed time $elapsed" })
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.semantics { contentDescription = "${state.metrics.submissionsRemaining} submissions remaining" }) {
+                repeat(3) { index ->
+                    Box(
+                        Modifier.size(7.dp).clip(RoundedCornerShape(2.dp)).background(
+                            if (index < state.metrics.submissionsRemaining) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                        ),
+                    )
+                }
+            }
+        }
+        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = { game.zoom(1 / 1.35) }, enabled = state.viewport.scale > 1.001, modifier = Modifier.semantics { contentDescription = "Zoom out" }) { Text("−", fontSize = 22.sp) }
+            TextButton(onClick = game::resetViewport, modifier = Modifier.semantics { contentDescription = "Reset view" }) { Text("${(state.viewport.scale * 100).toInt()}%", fontSize = 10.sp) }
+            IconButton(onClick = { game.zoom(1.35) }, enabled = state.viewport.scale < maximumViewportScale(round.puzzle.expectedFieldCount) - .001, modifier = Modifier.semantics { contentDescription = "Zoom in" }) { Text("+", fontSize = 22.sp) }
+        }
+    }
+}
+
+@Composable
+private fun ControlRail(game: GameViewModel, compact: Boolean) {
+    val ui = game.state
+    val state = ui.construction ?: return
+    val puzzle = ui.round?.puzzle ?: return
+    val leftHanded = ui.profile.settings.leftHanded
+    val submit: @Composable () -> Unit = {
+        Button(game::submit, Modifier.sizeIn(minWidth = 52.dp, minHeight = 52.dp).testTag("submit-button")) { Text("✓", fontSize = 23.sp) }
+    }
+    Row(
+        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        if (leftHanded) submit()
+        OutlinedButton(game::undo, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text("Undo") }
+        PhasePalette(
+            phases = puzzle.diagramLabels,
+            activePhaseId = state.activePhaseId,
+            onSelect = game::selectPhase,
+            modifier = Modifier.weight(1f),
         )
+        if (!leftHanded) submit()
     }
 }
 
-@Composable private fun HomeScreen(difficulty: String, cycle: (Int) -> Unit, start: () -> Unit, panel: (String) -> Unit) {
-    Box(Modifier.fillMaxSize().statusBarsPadding().padding(28.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(22.dp)) {
-            Text("TIE-LINE", fontSize = 42.sp, fontWeight = FontWeight.Black, letterSpacing = 4.sp)
-            Row(verticalAlignment = Alignment.CenterVertically) { IconButton({ cycle(-1) }) { Text("‹", fontSize = 30.sp) }; Text(difficulty.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.titleLarge); IconButton({ cycle(1) }) { Text("›", fontSize = 30.sp) } }
-            Button(start, Modifier.width(220.dp).heightIn(min = 52.dp)) { Text("Start") }
-            Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                OutlinedButton({ panel("settings") }) { Text("Settings") }; OutlinedButton({ panel("rules") }) { Text("Rules") }; OutlinedButton({ panel("statistics") }) { Text("Statistics") }
+@Composable
+private fun PhasePalette(
+    phases: List<DiagramLabelDefinition>,
+    activePhaseId: String?,
+    onSelect: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val active = phases.firstOrNull { it.id == activePhaseId } ?: phases.first()
+    val index = phases.indexOfFirst { it.id == active.id }.coerceAtLeast(0)
+    Box(modifier) {
+        OutlinedButton(
+            onClick = { expanded = !expanded },
+            modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp).semantics {
+                contentDescription = "Choose phase, currently ${active.name}"
+            },
+        ) {
+            Text(active.symbol, fontSize = 20.sp, color = MaterialTheme.colorScheme.primary)
+            Text(active.name, Modifier.weight(1f).padding(horizontal = 10.dp), maxLines = 1)
+            Text("${index + 1}/${phases.size}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+        }
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            modifier = Modifier.widthIn(min = 280.dp, max = 360.dp),
+        ) {
+            phases.forEach { phase ->
+                DropdownMenuItem(
+                    text = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(phase.symbol, Modifier.width(42.dp), color = MaterialTheme.colorScheme.primary, fontSize = 20.sp)
+                            Text(phase.name, Modifier.weight(1f))
+                            if (phase.id == active.id) Text("✓")
+                        }
+                    },
+                    onClick = { onSelect(phase.id); expanded = false },
+                    modifier = Modifier.semantics { contentDescription = "${phase.name} phase" },
+                )
             }
         }
     }
 }
 
-@Composable private fun GameScreen(game: GameViewModel) {
-    val ui = game.state; val round = ui.round ?: return; val state = ui.construction ?: return
-    val failed = state.metrics.scoredAttemptEnded && !state.metrics.continuingUnscored && !state.revealed
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row { IconButton(game::goHome) { Text("‹", fontSize = 28.sp) }; IconButton(game::clear, enabled = state.cells.any { it.phaseOrder.isNotEmpty() }) { Text("≠") }; IconButton(game::toggleErase) { Text("⌫") } }
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { Text(formatElapsed(activeMilliseconds(state)), fontWeight = FontWeight.Bold); Text("${state.metrics.submissionsRemaining} submissions", style = MaterialTheme.typography.labelSmall) }
-            Row { IconButton({}) { Text("−") }; TextButton({}) { Text("${(state.viewport.scale * 100).toInt()}%") }; IconButton({}) { Text("+") } }
-        }
-        Box(Modifier.weight(1f).padding(8.dp)) { PhaseDiagram(round.puzzle, state, game::tapField) }
-        if (!state.solved && !state.revealed && !failed) {
-            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(game::undo) { Text("Undo") }
-                Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp)) { round.puzzle.diagramLabels.forEach { label -> FilterChip(state.activePhaseId == label.id, { game.selectPhase(label.id) }, { Text(label.symbol, fontSize = 18.sp) }) } }
-                Button(game::submit, Modifier.sizeIn(minWidth = 52.dp, minHeight = 52.dp)) { Text("✓", fontSize = 22.sp) }
-            }
+@Composable
+private fun ReviewRail(game: GameViewModel, label: String) {
+    Surface(tonalElevation = 8.dp) {
+        Row(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+        ) {
+            Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OutlinedButton(game::goHome) { Text("Menu") }
+            Button(game::newPuzzle) { Text("Next") }
         }
     }
-    if (failed) AlertDialog(onDismissRequest = {}, title = { Text("Choose what happens next") }, text = { Text("${round.puzzle.title}\nSeed ${round.seed}") }, confirmButton = { Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) { TextButton(game::continueUnscored) { Text("Continue") }; TextButton(game::reveal) { Text("Reveal") }; TextButton({ game.start() }) { Text("New") }; TextButton(game::goHome) { Text("Menu") } } })
-    if (state.solved) AlertDialog(onDismissRequest = {}, title = { Text("Diagram solved") }, text = { Text("${formatElapsed(activeMilliseconds(state))} · ${state.metrics.submitCount} submissions") }, confirmButton = { TextButton({ game.start() }) { Text("Next") } }, dismissButton = { TextButton(game::goHome) { Text("Menu") } })
 }
 
-@Composable private fun PanelDialog(panel: String, close: () -> Unit) {
-    AlertDialog(onDismissRequest = close, title = { Text(panel.replaceFirstChar { it.uppercase() }) }, text = {
-        Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            when (panel) {
-                "rules" -> { Text("Read, classify, then label", style = MaterialTheme.typography.titleLarge); Text("Compatibility triangles", style = MaterialTheme.typography.titleMedium); Text("Use equilibrium geometry first: identify the diagram family, locate the invariant reaction, and only then assign phase assemblages."); Text("Processing definitions", style = MaterialTheme.typography.titleMedium); Text("Solid-state sintering · Liquid-phase sintering · Casting · Czochralski growth · Flux growth") }
-                "statistics" -> listOf("Easy", "Normal", "Hard").forEach { Text(it, style = MaterialTheme.typography.titleMedium); Text("0 solved · 0% no-error · — best time") }
-                else -> { Text("Theme: Light / Dark / System"); Text("Reduce motion"); Text("Left-handed controls") }
+@Composable
+private fun FailureDialog(game: GameViewModel, elapsed: String) {
+    val state = game.state.construction ?: return
+    val round = game.state.round ?: return
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Column { Text("SCORED ATTEMPT ENDED", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Choose what happens next") } },
+        text = { OutcomeSummary(elapsed, state.metrics.submitCount, round.puzzle.expectedFieldCount, round.puzzle.title, round.seed.toString()) },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(game::continueUnscored, Modifier.weight(1f)) { Text("Continue") }
+                    OutlinedButton(game::reveal, Modifier.weight(1f)) { Text("Reveal") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(game::newPuzzle, Modifier.weight(1f)) { Text("New") }
+                    OutlinedButton(game::goHome, Modifier.weight(1f)) { Text("Menu") }
+                }
             }
+        },
+    )
+}
+
+@Composable
+private fun CompletionDialog(game: GameViewModel, elapsed: String) {
+    val state = game.state.construction ?: return
+    val round = game.state.round ?: return
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Column { Text(if (state.metrics.continuingUnscored) "UNSCORED" else "ROUND COMPLETE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Diagram solved") } },
+        text = { OutcomeSummary(elapsed, state.metrics.submitCount, round.puzzle.expectedFieldCount, round.puzzle.title, round.seed.toString()) },
+        confirmButton = { Button(game::studyResult) { Text("Study diagram") } },
+        dismissButton = { Row { TextButton(game::goHome) { Text("Menu") }; TextButton(game::newPuzzle) { Text("Next") } } },
+    )
+}
+
+@Composable
+private fun OutcomeSummary(elapsed: String, submissions: Int, fields: Int, title: String, seed: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutcomeMetric("Time", elapsed, Modifier.weight(1f))
+            OutcomeMetric("Submissions", submissions.toString(), Modifier.weight(1f))
+            OutcomeMetric("Fields", fields.toString(), Modifier.weight(1f))
         }
-    }, confirmButton = { TextButton(close) { Text("Close") } })
+        Text("$title\nSeed $seed")
+    }
+}
+
+@Composable
+private fun OutcomeMetric(label: String, value: String, modifier: Modifier) {
+    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+        Column(Modifier.fillMaxWidth().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(value, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun OnboardingDialog(game: GameViewModel) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Column { Text("TIE-LINE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Label the phase diagram.") } },
+        text = { Text("1. Choose a phase symbol.\n2. Tap every field where it belongs.\n3. Label each invariant line when one is present.") },
+        confirmButton = { Button(game::finishOnboarding, Modifier.fillMaxWidth()) { Text("Start labelling") } },
+    )
 }

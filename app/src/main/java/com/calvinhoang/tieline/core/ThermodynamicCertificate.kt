@@ -65,7 +65,7 @@ private fun inclusiveGrid(minimum: Double, maximum: Double, step: Double): List<
 }
 
 private fun interpolateEnergy(left: EquilibriumState, right: EquilibriumState, composition: Double): Double {
-    if (abs(right.compositionBPercent - left.compositionBPercent) < Double.MIN_VALUE) return min(left.gibbsEnergy, right.gibbsEnergy)
+    if (abs(right.compositionBPercent - left.compositionBPercent) < Math.ulp(1.0)) return min(left.gibbsEnergy, right.gibbsEnergy)
     val fraction = (composition - left.compositionBPercent) / (right.compositionBPercent - left.compositionBPercent)
     return left.gibbsEnergy + fraction * (right.gibbsEnergy - left.gibbsEnergy)
 }

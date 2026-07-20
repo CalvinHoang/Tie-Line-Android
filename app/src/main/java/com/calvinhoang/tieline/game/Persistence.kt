@@ -51,6 +51,25 @@ data class PlayerProfile(
 
 fun defaultProfile() = PlayerProfile()
 
+data class DifficultyStatistics(
+    val solved: Int,
+    val noErrorRate: Int,
+    val bestTimeMilliseconds: Long?,
+)
+
+fun statisticsFor(history: List<SolveRecord>, difficulty: Difficulty): DifficultyStatistics {
+    val solved = history.filter { it.difficulty == difficulty && it.outcome == "solved" && it.scored }
+    return DifficultyStatistics(
+        solved = solved.size,
+        noErrorRate = if (solved.isEmpty()) 0 else solved.count { it.noError } * 100 / solved.size,
+        bestTimeMilliseconds = solved.minOfOrNull { it.elapsedMilliseconds },
+    )
+}
+
+fun PlayerProfile.withRecord(record: SolveRecord): PlayerProfile =
+    if (history.any { it.puzzleId == record.puzzleId }) this
+    else copy(history = (history + record).takeLast(200))
+
 private fun encode(value: Serializable): String {
     val bytes = ByteArrayOutputStream().use { buffer ->
         ObjectOutputStream(buffer).use { it.writeObject(value) }

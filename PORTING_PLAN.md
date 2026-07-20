@@ -28,19 +28,22 @@ Android-native adaptations are expected for lifecycle persistence, system back, 
    - Locked eutectic geometry.
    - Tap-to-label, erase, undo, clear, timer, and semantic submit.
    - Geometry and validation unit tests.
-2. **Core parity**
-   - Port the complete schema, face extraction, label placement, editor reducer, and viewport transforms.
-   - Add saved-state fixtures shared with the TypeScript implementation.
-3. **Generator parity**
-   - Port Easy families, then the shared Normal/Hard grammar.
-   - Port topology, phase-equilibria, and thermodynamic audits.
-   - Run cross-language golden-seed parity tests.
+2. **Core parity — complete**
+   - Schema, face extraction, label placement, editor reducer, and viewport transforms.
+   - Saved-state golden fixture shared with the TypeScript implementation.
+3. **Generator parity — complete**
+   - All Easy families and the shared Normal/Hard grammar, consolidated in `core/Generator.kt`, including the metatectic decomposition variant.
+   - Topology, phase-equilibria, and local thermodynamic audit implementations translated, with the source invalid-case assertion matrix and generated-seed sweeps.
+   - Full-round cross-language fingerprints for thirty Easy/Normal/Hard seeds (including the unsigned 32-bit boundary) pass in the combined suite.
+   - Every source unit-test case has a translated Kotlin assertion; the Kotlin suite is a superset of the source's 109-test suite.
 4. **Product shell**
-   - Home/resume flow, onboarding, rules, settings, statistics, reveal/continue/new flow.
-   - DataStore persistence and lifecycle-safe timer.
+   - Complete: home/resume flow, onboarding, rules catalog, settings, statistics, and reveal/continue/new/study flow.
+   - Complete: DataStore persistence and lifecycle-safe timer.
 5. **Release hardening**
    - TalkBack semantics, dynamic text, reduced motion, left-handed controls, phone/tablet layouts.
-   - Instrumented gesture tests, performance profiling, signing, and GitHub Actions.
+   - In progress: TalkBack semantics, dynamic text, reduced motion, left-handed controls, and phone/tablet layouts.
+   - Complete: initial Compose instrumentation suite, API 35 emulator QA, and GitHub Actions.
+   - Pending: instrumented multi-touch gesture tests, performance profiling, and signing.
 
 ## Decisions needed before release, not before porting
 

@@ -17,19 +17,23 @@ This repository is a native Android translation of that source tree. Domain beha
 | `src/domain/phase-identity-adapter.ts` | `core/PhaseIdentityAdapter.kt` | translated |
 | `src/domain/topology-assembler.ts` | `core/TopologyAssembler.kt` | translated |
 | `src/domain/thermodynamic-certificate.ts` | `core/ThermodynamicCertificate.kt` | translated |
-| `src/domain/round-thermodynamic-audit.ts` | `core/RoundThermodynamicAudit.kt` | parity review required |
-| `src/domain/phase-equilibria-validator.ts` | `core/PhaseEquilibriaAudit.kt` | parity review required |
-| `src/domain/generator.ts` | `core/Generator.kt`, temporarily split `core/AdvancedGenerators.kt` | in progress |
-| `src/domain/fixtures.ts` | native golden fixture | in progress |
-| `src/domain/concepts.ts` | native concepts catalog | pending |
+| `src/domain/round-thermodynamic-audit.ts` | `core/RoundThermodynamicAudit.kt` | translated; valid and deliberately inverted/invalid reactions tested |
+| `src/domain/phase-equilibria-validator.ts` | `core/PhaseEquilibriaAudit.kt` | translated, including incidence, notation, phase-family, intermediate-mode, ordering, and spinodal rules; the source invalid-case matrix (degenerate compositions, adjacency, variant domains, reaction ownership, line ownership, liquid notation, catatectic incidence) is asserted in the translated suite |
+| `src/domain/generator.ts` | `core/Generator.kt` | translated; all kernel families, the Normal/Hard grammar, and the metatectic decomposition variant are in one module mirroring the source |
+| `src/domain/fixtures.ts` | test golden fixture (`GoldenFixture.kt`) and cross-language fixed-seed fingerprints | translated; thirty Easy/Normal/Hard seed fingerprints (including the unsigned 32-bit boundary) verified against the pinned TypeScript generator in the combined suite |
+| `src/domain/concepts.ts` | `ui/Rules.kt` | translated |
 | `src/editor/state.ts` | `core/EditorState.kt` | translated |
 | `src/game/validator.ts` | `core/Validator.kt` | translated |
-| `src/game/persistence.ts` | `game/Persistence.kt` backed by DataStore | pending |
-| `src/canvas/DiagramCanvas.tsx` | native Compose diagram canvas | in progress |
-| `src/ui/Controls.tsx` | native Compose controls | pending |
-| `src/ui/InstructionStrip.tsx` | native Compose instruction strip | pending |
-| `src/ui/ConceptDiagram.tsx` | native Compose concept diagrams | pending |
-| `src/app/App.tsx` | native Compose app state/screens | in progress |
-| `src/app/styles.css` | Compose theme, tokens, shapes, typography, and responsive layout | pending |
+| `src/game/persistence.ts` | `game/Persistence.kt` backed by DataStore | translated |
+| `src/canvas/DiagramCanvas.tsx` | `ui/Diagram.kt` native Compose Canvas | translated for the full reachable game surface (label, erase, pan, pinch zoom). The source's point/curve/select editor gestures are unreachable in the shipped game: generated puzzles fix `permittedTools` to label/erase, and the erase/select handlers act only on player-created geometry that labelling puzzles never contain. Touch adaptation: erase clears the tapped field's labels instead of one label glyph per click. |
+| `src/ui/Controls.tsx` | native Compose controls in `ui/TieLineApp.kt` | translated; the game's full reachable control set (labelling palette, erase, undo, clear, submit, viewport) is implemented |
+| `src/ui/InstructionStrip.tsx` | `ui/InstructionStrip.kt` | translated; like the source at the pinned commit, the component is not mounted in the game shell |
+| `src/ui/ConceptDiagram.tsx` | native Canvas concept diagrams in `ui/Rules.kt` | translated schematics; content asserted against the shared reaction registry in the translated suite |
+| `src/app/App.tsx` | `game/GameViewModel.kt` and native Compose screens | product flow translated; remaining visual deltas are documented on the `styles.css` row |
+| `src/app/styles.css` | `ui/Theme.kt` and Compose component styling | dark/light scheme tokens and the full per-phase label palette (including light-theme family overrides and muted "+" separators) translated. Documented deltas: the light theme's Courier Prime/STIX typography swap, the SVG text stroke halo, and CSS keyframe motion use native Compose equivalents instead of exact reproduction. |
 
 Completion requires a native counterpart for every production module above and a translated assertion for every source test case. A compiling sample or partial family set is not parity.
+
+The cross-language fixture tool at `tools/export-source-golden-seeds.mjs` loads the pinned TypeScript generator directly and produces the SHA-256 fingerprints asserted by `CrossLanguageGoldenSeedTest.kt`. Each fingerprint covers phase metadata, intermediate composition sites, diagram notation, points, curves and controls, semantic boundary metadata, invariant reaction ownership, and expected fields. Current fixtures cover ten seeds per difficulty (thirty total), including the full unsigned 32-bit boundary.
+
+Every test case in the source's unit suite has a translated Kotlin assertion; the Kotlin unit suite is a superset of the source suite. The source's Playwright launch spec corresponds to the Compose instrumentation test.
