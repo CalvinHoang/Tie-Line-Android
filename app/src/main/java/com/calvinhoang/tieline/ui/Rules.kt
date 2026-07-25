@@ -7,10 +7,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
 import com.calvinhoang.tieline.core.REACTION_RULES
 
 data class RuleConcept(
@@ -82,45 +95,339 @@ val PROCESSING_RULES = listOf(
     "Flux growth" to "A target crystal precipitates from a compatible liquid flux; slower cooling generally produces larger crystals.",
 )
 
+// Schematics transcribed from src/ui/ConceptDiagram.tsx. The source convention:
+// ink strokes draw the skeleton, the accent stroke marks the feature the card
+// teaches, dashed is reserved for metastable features, hatching marks
+// solid-solution regions, and an open circle marks the reaction point while a
+// filled one marks a critical or consolute point. The path data is kept as the
+// source's SVG strings so each schematic can be diffed against it directly.
+private enum class MarkStyle { Ink, Axes, Accent, AccentDashed, Hatch }
+
+private sealed interface ConceptMark
+private data class MarkPath(val d: String, val style: MarkStyle = MarkStyle.Ink) : ConceptMark
+private data class MarkCircle(val x: Float, val y: Float, val radius: Float = 3f, val filled: Boolean = false) : ConceptMark
+private data class MarkText(val x: Float, val y: Float, val value: String, val small: Boolean = false) : ConceptMark
+
+private const val CONCEPT_FRAME = "M16 8V96H144V8"
+private val CONCEPT_VIEWBOX = Size(160f, 110f)
+
+private val CONCEPT_DIAGRAMS: Map<String, List<ConceptMark>> = mapOf(
+    "eutectic" to listOf(
+        MarkPath("M16 26Q52 32 76 58M144 30Q104 34 76 58"),
+        MarkPath("M16 58H144", MarkStyle.Accent),
+        MarkCircle(76f, 58f),
+        MarkText(76f, 20f, "L"),
+    ),
+    "peritectic" to listOf(
+        MarkPath("M16 58Q64 30 144 12"),
+        MarkPath("M144 12Q112 24 100 44"),
+        MarkPath("M38 44H118", MarkStyle.Accent),
+        MarkPath("M58 44Q52 68 50 96M118 44Q124 68 126 96"),
+        MarkCircle(58f, 44f),
+        MarkText(34f, 24f, "L"), MarkText(122f, 34f, "β"),
+    ),
+    "eutectoid" to listOf(
+        MarkPath("M16 22Q48 34 78 62M144 26Q108 36 78 62"),
+        MarkPath("M24 62H136", MarkStyle.Accent),
+        MarkPath("M78 62Q60 78 50 96M78 62Q98 78 108 96"),
+        MarkPath("M66 34L90 34M70 46L86 46", MarkStyle.Hatch),
+        MarkCircle(78f, 62f),
+        MarkText(78f, 20f, "γ"), MarkText(30f, 90f, "α"), MarkText(124f, 90f, "β"),
+    ),
+    "peritectoid" to listOf(
+        MarkPath("M16 24Q48 34 76 56M144 28Q108 38 76 56"),
+        MarkPath("M26 56H130", MarkStyle.Accent),
+        MarkPath("M76 56Q64 78 58 96M76 56Q90 78 96 96"),
+        MarkPath("M70 78L84 78M68 88L88 88", MarkStyle.Hatch),
+        MarkCircle(76f, 56f),
+        MarkText(34f, 26f, "α"), MarkText(118f, 30f, "β"), MarkText(77f, 86f, "γ"),
+    ),
+    "monotectic" to listOf(
+        MarkPath("M16 26Q34 34 56 70"),
+        MarkPath("M64 46Q70 22 86 20Q104 22 110 46"),
+        MarkPath("M40 46H110", MarkStyle.Accent),
+        MarkPath("M110 46Q126 36 144 24"),
+        MarkPath("M16 70H144"),
+        MarkCircle(110f, 46f),
+        MarkCircle(86f, 20f, filled = true),
+        MarkText(87f, 38f, "2L"), MarkText(128f, 14f, "L"),
+    ),
+    "monotectoid" to listOf(
+        MarkPath("M16 22Q48 34 78 62M144 26Q108 36 78 62"),
+        MarkPath("M24 62H136", MarkStyle.Accent),
+        MarkPath("M78 62Q60 78 50 96M78 62Q98 78 108 96"),
+        MarkPath("M66 34L90 34M70 46L86 46", MarkStyle.Hatch),
+        MarkCircle(78f, 62f),
+        MarkText(78f, 20f, "α₁"), MarkText(30f, 90f, "α₂"), MarkText(124f, 90f, "β"),
+    ),
+    // Catatectic: the invariant sits below the boundary junction and liquid
+    // survives beneath it, which is what separates this from a eutectoid.
+    "metatectic" to listOf(
+        MarkPath("M16 22Q48 30 76 52M144 26Q108 34 76 52"),
+        MarkPath("M76 52Q58 66 46 96M76 52Q102 68 118 96"),
+        MarkPath("M34 62H122", MarkStyle.Accent),
+        MarkCircle(76f, 62f),
+        MarkText(76f, 42f, "β"), MarkText(34f, 88f, "α"), MarkText(112f, 88f, "L"),
+    ),
+    "syntectic" to listOf(
+        MarkPath("M56 44Q62 16 80 14Q98 16 104 44"),
+        MarkPath("M56 44H104", MarkStyle.Accent),
+        MarkPath("M80 44V96"),
+        MarkPath("M16 32Q36 40 48 58Q52 50 56 44M16 58H80"),
+        MarkPath("M104 44Q112 52 118 62Q132 46 144 34M80 62H144"),
+        MarkCircle(80f, 44f),
+        MarkText(80f, 34f, "2L"), MarkText(128f, 16f, "L"),
+    ),
+    // Metastable immiscibility: the hidden dome is dashed and parenthesised,
+    // exactly as the reference notes draw it.
+    "spinodal" to listOf(
+        MarkPath("M16 26Q30 38 48 64"),
+        MarkPath("M60 44Q66 20 80 18Q94 20 100 44"),
+        MarkPath("M37 44H100M100 44Q122 32 144 22"),
+        MarkPath("M16 64H144"),
+        MarkPath("M56 96Q80 56 104 96", MarkStyle.AccentDashed),
+        MarkText(80f, 36f, "2L"), MarkText(80f, 86f, "(2L)"),
+    ),
+    "spinodal-liquid" to listOf(
+        MarkPath("M16 26Q30 36 48 62"),
+        MarkPath("M60 46Q64 16 82 16Q100 16 106 46"),
+        MarkPath("M38 46H106M106 46Q124 36 144 24"),
+        MarkPath("M16 62H144"),
+        MarkPath("M66 46Q70 16 82 16Q94 16 100 46", MarkStyle.Accent),
+        MarkCircle(82f, 16f, filled = true),
+        MarkText(83f, 40f, "2L"), MarkText(128f, 14f, "L"),
+    ),
+    "spinodal-solid" to listOf(
+        MarkPath("M16 50Q84 30 144 12"),
+        MarkPath("M16 50Q96 46 144 12"),
+        MarkPath("M16 64L144 32", MarkStyle.Hatch),
+        MarkPath("M52 96Q60 56 78 56Q96 56 104 96"),
+        MarkPath("M60 96Q66 56 78 56Q90 56 96 96", MarkStyle.Accent),
+        MarkCircle(78f, 56f, filled = true),
+        MarkText(52f, 22f, "L"), MarkText(78f, 88f, "2S"),
+    ),
+    "polymorph" to listOf(
+        MarkPath("M16 24Q52 30 76 54M144 28Q104 32 76 54"),
+        MarkPath("M16 54H144"),
+        MarkPath("M16 74H144", MarkStyle.Accent),
+        MarkCircle(76f, 54f),
+        MarkText(76f, 16f, "L"), MarkText(25f, 70f, "β"), MarkText(25f, 86f, "α"),
+    ),
+    "polymorph-super" to listOf(
+        MarkPath("M16 34Q48 40 72 60M144 36Q102 40 72 60"),
+        MarkPath("M16 60H144"),
+        MarkPath("M16 26H44", MarkStyle.Accent),
+        MarkCircle(72f, 60f),
+        MarkText(76f, 20f, "L"), MarkText(24f, 22f, "β"), MarkText(24f, 40f, "α"),
+    ),
+    "compound" to listOf(
+        MarkPath("M16 30Q34 36 46 56Q60 34 78 30Q92 36 102 64Q124 40 144 26"),
+        MarkPath("M78 30V96", MarkStyle.Accent),
+        MarkPath("M16 56H78M78 64H144"),
+        MarkCircle(78f, 30f),
+        MarkText(126f, 14f, "L"),
+    ),
+    "compound-incongruent" to listOf(
+        MarkPath("M16 22Q28 30 40 60Q76 30 144 16"),
+        MarkPath("M64 40H132", MarkStyle.Accent),
+        MarkPath("M96 40V96"),
+        MarkPath("M16 60H96"),
+        MarkCircle(64f, 40f),
+        MarkText(116f, 10f, "L"),
+    ),
+    "stability" to listOf(
+        MarkPath("M16 24Q52 30 80 50Q108 30 144 24"),
+        MarkPath("M16 50H144"),
+        MarkPath("M16 68H144M16 84H144", MarkStyle.Accent),
+        MarkPath("M80 68V84"),
+        MarkText(80f, 16f, "L"),
+    ),
+    "solution" to listOf(
+        MarkPath("M16 56Q84 30 144 14"),
+        MarkPath("M16 56Q96 50 144 14"),
+        MarkPath("M16 68L144 34M16 82L144 52M16 96L144 70", MarkStyle.Hatch),
+        MarkText(56f, 24f, "L"),
+    ),
+    "solution-maximum" to listOf(
+        MarkPath("M16 48Q72 14 102 14Q126 16 144 24"),
+        MarkPath("M16 48Q84 30 102 16Q124 20 144 24"),
+        MarkPath("M16 62L144 38M16 78L144 56", MarkStyle.Hatch),
+        MarkCircle(102f, 14f, filled = true),
+        MarkText(36f, 16f, "L"),
+    ),
+    "solution-minimum" to listOf(
+        MarkPath("M16 40Q60 62 84 64Q118 60 144 22"),
+        MarkPath("M16 40Q64 52 84 62Q116 50 144 22"),
+        MarkPath("M16 76L144 60M16 90L144 76", MarkStyle.Hatch),
+        MarkCircle(84f, 64f, filled = true),
+        MarkText(80f, 16f, "L"),
+    ),
+    "miscibility-gap" to listOf(
+        MarkPath("M16 50Q84 30 144 12"),
+        MarkPath("M16 50Q96 46 144 12"),
+        MarkPath("M16 64L144 32", MarkStyle.Hatch),
+        MarkPath("M52 96Q60 58 78 56Q96 58 104 96", MarkStyle.Accent),
+        MarkCircle(78f, 56f, filled = true),
+        MarkText(78f, 84f, "2S"), MarkText(52f, 22f, "L"),
+    ),
+    // Terminal solid solutions: liquidus and solidus both descend from each
+    // melting point, and the solvus falls from the invariant to the base.
+    "partial" to listOf(
+        MarkPath("M16 26Q50 32 74 54M144 30Q106 34 74 54"),
+        MarkPath("M16 26Q24 40 34 54M144 30Q128 42 118 54"),
+        MarkPath("M34 54H118", MarkStyle.Accent),
+        MarkPath("M34 54Q28 72 24 96M118 54Q128 74 132 96"),
+        MarkPath("M18 70L30 62M18 84L28 76M138 68L126 60M140 82L130 74", MarkStyle.Hatch),
+        MarkCircle(74f, 54f),
+        MarkText(76f, 18f, "L"),
+    ),
+    "secondary" to listOf(
+        MarkPath("M16 18Q56 24 92 42Q120 36 144 30"),
+        MarkPath("M48 42H144"),
+        MarkPath("M16 74H144"),
+        MarkPath("M56 42L90 42Q80 62 72 66Q64 58 56 42Z", MarkStyle.Accent),
+        MarkPath("M62 48L74 56M68 46L80 54", MarkStyle.Hatch),
+        MarkText(112f, 16f, "L"),
+    ),
+    "liquid-immiscible" to listOf(
+        MarkPath("M16 26Q34 34 56 70"),
+        MarkPath("M64 46Q70 22 86 20Q104 22 110 46", MarkStyle.Accent),
+        MarkPath("M40 46H110M110 46Q126 36 144 24"),
+        MarkPath("M16 70H144"),
+        MarkCircle(86f, 20f, filled = true),
+        MarkText(87f, 38f, "2L"), MarkText(128f, 14f, "L"),
+    ),
+    "state-change" to listOf(
+        MarkPath("M24 84Q60 60 84 52Q112 44 136 20"),
+        MarkPath("M84 52H136", MarkStyle.Accent),
+        MarkCircle(84f, 52f),
+        MarkText(38f, 78f, "S"), MarkText(102f, 42f, "L/G"),
+    ),
+    "triple" to listOf(
+        MarkPath("M80 55L31 84M80 55L74 14M80 55L134 24"),
+        MarkCircle(80f, 55f, radius = 4f, filled = true),
+        MarkText(38f, 72f, "S"), MarkText(86f, 28f, "L"), MarkText(120f, 46f, "G"),
+    ),
+)
+
+/**
+ * Builds a [Path] from the absolute-command subset of SVG path data the
+ * schematics use (M, L, H, V, Q, Z), mapping viewbox units to canvas pixels.
+ */
+private fun conceptPath(d: String, mapX: (Float) -> Float, mapY: (Float) -> Float): Path {
+    val path = Path()
+    val tokens = Regex("[MLHVQZ]|-?\\d*\\.?\\d+").findAll(d).map { it.value }.toList()
+    var index = 0
+    var command = ""
+    var x = 0f
+    var y = 0f
+    var startX = 0f
+    var startY = 0f
+    fun next(): Float = tokens[index++].toFloat()
+    while (index < tokens.size) {
+        val token = tokens[index]
+        if (token.length == 1 && token[0].isLetter()) {
+            command = token
+            index++
+            if (command == "Z") {
+                path.close()
+                x = startX
+                y = startY
+                continue
+            }
+        }
+        when (command) {
+            "M" -> {
+                x = next(); y = next(); startX = x; startY = y
+                path.moveTo(mapX(x), mapY(y))
+                // A repeated coordinate pair after M is an implicit lineto.
+                command = "L"
+            }
+            "L" -> { x = next(); y = next(); path.lineTo(mapX(x), mapY(y)) }
+            "H" -> { x = next(); path.lineTo(mapX(x), mapY(y)) }
+            "V" -> { y = next(); path.lineTo(mapX(x), mapY(y)) }
+            "Q" -> {
+                val cx = next(); val cy = next(); x = next(); y = next()
+                path.quadraticBezierTo(mapX(cx), mapY(cy), mapX(x), mapY(y))
+            }
+            else -> index++
+        }
+    }
+    return path
+}
+
 @Composable
 fun ConceptDiagram(kind: String, modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.onSurface
     val accent = MaterialTheme.colorScheme.primary
+    val plate = MaterialTheme.colorScheme.surface
+    val darkTheme = plate.luminance() < 0.5f
+    val skeleton = if (darkTheme) Color(0xFFCDD3D6) else Color(0xFF2B2318)
+    val axes = if (darkTheme) Color(0xFF626B72) else Color(0xFF6E5F45)
+    val marks = CONCEPT_DIAGRAMS[kind].orEmpty()
+    val measurer = rememberTextMeasurer(cacheSize = 64)
+    val density = LocalDensity.current
+
     Canvas(
         modifier
             .fillMaxWidth()
-            .aspectRatio(1.55f)
+            .aspectRatio(CONCEPT_VIEWBOX.width / CONCEPT_VIEWBOX.height)
             .semantics { contentDescription = "Schematic phase diagram" },
     ) {
-        fun p(x: Float, y: Float) = Offset(x / 160f * size.width, y / 110f * size.height)
-        fun line(a: Offset, b: Offset, color: androidx.compose.ui.graphics.Color = ink, width: Float = 2f) = drawLine(color, a, b, width)
-        fun curve(a: Offset, c: Offset, b: Offset, color: androidx.compose.ui.graphics.Color = ink) = drawPath(
-            Path().apply { moveTo(a.x, a.y); quadraticBezierTo(c.x, c.y, b.x, b.y) }, color, style = Stroke(2f),
+        val unit = size.width / CONCEPT_VIEWBOX.width
+        fun mapX(value: Float) = value / CONCEPT_VIEWBOX.width * size.width
+        fun mapY(value: Float) = value / CONCEPT_VIEWBOX.height * size.height
+        fun stroke(width: Float, dashed: Boolean = false) = Stroke(
+            width = with(density) { width.dp.toPx() },
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+            pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5f * unit, 5f * unit)) else null,
         )
-        line(p(16f, 8f), p(16f, 96f)); line(p(16f, 96f), p(144f, 96f)); line(p(144f, 96f), p(144f, 8f))
-        when (kind) {
-            "eutectic", "eutectoid", "peritectoid", "polymorph", "metatectic" -> {
-                curve(p(16f, 26f), p(54f, 32f), p(78f, 58f)); curve(p(144f, 30f), p(106f, 34f), p(78f, 58f))
-                line(p(24f, 58f), p(136f, 58f), accent, 2.5f)
-                if (kind != "eutectic") { curve(p(78f, 58f), p(62f, 76f), p(52f, 96f)); curve(p(78f, 58f), p(96f, 76f), p(108f, 96f)) }
+
+        drawPath(conceptPath(CONCEPT_FRAME, ::mapX, ::mapY), axes, style = stroke(1.3f))
+
+        marks.filterIsInstance<MarkPath>().forEach { mark ->
+            val path = conceptPath(mark.d, ::mapX, ::mapY)
+            when (mark.style) {
+                MarkStyle.Ink -> drawPath(path, skeleton, style = stroke(2f))
+                MarkStyle.Axes -> drawPath(path, axes, style = stroke(1.3f))
+                MarkStyle.Accent -> drawPath(path, accent, style = stroke(2.8f))
+                MarkStyle.AccentDashed -> drawPath(path, accent, style = stroke(2.8f, dashed = true))
+                MarkStyle.Hatch -> drawPath(path, skeleton.copy(alpha = .5f), style = stroke(1f))
             }
-            "peritectic", "compound-incongruent" -> {
-                curve(p(16f, 58f), p(70f, 30f), p(144f, 12f)); curve(p(144f, 12f), p(112f, 24f), p(100f, 44f)); line(p(38f, 44f), p(118f, 44f), accent, 2.5f); line(p(96f, 44f), p(96f, 96f))
-            }
-            "monotectic", "syntectic", "liquid-immiscible", "spinodal-liquid", "spinodal" -> {
-                curve(p(58f, 48f), p(72f, 16f), p(84f, 18f), accent); curve(p(84f, 18f), p(102f, 18f), p(110f, 48f), accent); line(p(40f, 48f), p(112f, 48f)); curve(p(16f, 28f), p(36f, 38f), p(50f, 68f)); curve(p(110f, 48f), p(128f, 36f), p(144f, 24f))
-                if (kind == "spinodal" || kind == "spinodal-liquid") { curve(p(66f, 48f), p(82f, 24f), p(100f, 48f), accent) }
-            }
-            "miscibility-gap", "spinodal-solid" -> { curve(p(52f, 96f), p(60f, 58f), p(78f, 56f), accent); curve(p(78f, 56f), p(96f, 58f), p(104f, 96f), accent); curve(p(16f, 50f), p(84f, 30f), p(144f, 12f)) }
-            "compound", "stability" -> { curve(p(16f, 34f), p(52f, 52f), p(78f, 28f)); curve(p(78f, 28f), p(110f, 58f), p(144f, 28f)); line(p(78f, 28f), p(78f, 96f), accent, 2.5f); if (kind == "stability") line(p(16f, 68f), p(144f, 68f), accent) }
-            "solution", "solution-maximum", "solution-minimum" -> {
-                val middleY = if (kind == "solution-maximum") 16f else if (kind == "solution-minimum") 64f else 36f
-                curve(p(16f, 52f), p(82f, middleY), p(144f, 18f)); curve(p(16f, 52f), p(88f, middleY + 18f), p(144f, 18f), accent)
-            }
-            "partial", "secondary" -> { curve(p(16f, 28f), p(54f, 34f), p(76f, 56f)); curve(p(144f, 30f), p(108f, 36f), p(76f, 56f)); line(p(34f, 56f), p(118f, 56f), accent); curve(p(34f, 56f), p(28f, 76f), p(24f, 96f)); curve(p(118f, 56f), p(130f, 76f), p(134f, 96f)) }
-            "state-change" -> { curve(p(24f, 84f), p(84f, 52f), p(136f, 20f), accent) }
-            "triple" -> { line(p(80f, 55f), p(31f, 84f)); line(p(80f, 55f), p(74f, 14f)); line(p(80f, 55f), p(134f, 24f)); drawCircle(accent, 5f, p(80f, 55f)) }
-            else -> { curve(p(16f, 34f), p(78f, 48f), p(144f, 20f), accent) }
         }
+
+        marks.filterIsInstance<MarkCircle>().forEach { mark ->
+            val centre = Offset(mapX(mark.x), mapY(mark.y))
+            drawCircle(if (mark.filled) accent else plate, mark.radius * unit, centre)
+            drawCircle(accent, mark.radius * unit, centre, style = stroke(2f))
+        }
+
+        // paint-order: stroke — a plate-coloured halo keeps a label legible where a
+        // boundary runs beneath it. The halo is the same layout redrawn around the
+        // glyph rather than a Stroke draw style, because a stroked variant differs
+        // from its fill only by colour and style and collides in the measure cache.
+        fun label(mark: MarkText) {
+            val layout = measurer.measure(
+                mark.value,
+                TextStyle(
+                    color = ink,
+                    fontSize = with(density) { ((if (mark.small) 7f else 10f) * unit).toSp() },
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace,
+                ),
+            )
+            val topLeft = Offset(mapX(mark.x), mapY(mark.y) - layout.firstBaseline)
+            val spread = 1.2f * unit
+            for (dx in -1..1) for (dy in -1..1) {
+                if (dx == 0 && dy == 0) continue
+                drawText(layout, color = plate, topLeft = topLeft + Offset(dx * spread, dy * spread))
+            }
+            drawText(layout, topLeft = topLeft)
+        }
+
+        marks.filterIsInstance<MarkText>().forEach(::label)
+        label(MarkText(12f, 106f, "A", small = true))
+        label(MarkText(141f, 106f, "B", small = true))
     }
 }

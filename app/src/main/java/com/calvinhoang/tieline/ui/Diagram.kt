@@ -92,6 +92,7 @@ private val DarkCurveColor = Color(0xFFDCE1E4)
 private val LightCurveColor = Color(0xFF2B2318)
 private val DarkAxisColor = Color(0xFFAEB5BB)
 private val LightAxisColor = Color(0xFF4C4131)
+private val StabilityGuideColor = Color(0xFF929AA0)
 
 /**
  * `.field-target` fills. The source resolves these through the CSS cascade: the
@@ -467,17 +468,31 @@ fun PhaseDiagram(
                 val start = pointById[geometry.startPointId]?.point ?: return@forEach
                 val end = pointById[geometry.endPointId]?.point ?: return@forEach
                 when (geometry) {
-                    is QuadraticCurveGeometry -> drawPath(
-                        Path().apply {
-                            val a = board.screen(start)
-                            val c = board.screen(geometry.control)
-                            val b = board.screen(end)
-                            moveTo(a.x, a.y)
-                            quadraticBezierTo(c.x, c.y, b.x, b.y)
-                        },
-                        curveColor,
-                        style = Stroke(curveWidth.toPx(), cap = StrokeCap.Round),
-                    )
+                    // .geometry-line.is-stability-guide: a curve that bounds no field
+                    // is a dashed grey guide, not a solid boundary.
+                    is QuadraticCurveGeometry -> {
+                        val guide = geometry.fieldBoundary == false
+                        drawPath(
+                            Path().apply {
+                                val a = board.screen(start)
+                                val c = board.screen(geometry.control)
+                                val b = board.screen(end)
+                                moveTo(a.x, a.y)
+                                quadraticBezierTo(c.x, c.y, b.x, b.y)
+                            },
+                            if (guide) StabilityGuideColor else curveColor,
+                            alpha = if (guide) .9f else 1f,
+                            style = Stroke(
+                                if (guide) 2.dp.toPx() else curveWidth.toPx(),
+                                cap = StrokeCap.Round,
+                                pathEffect = if (guide) {
+                                    PathEffect.dashPathEffect(floatArrayOf(7f * plateScale, 6f * plateScale))
+                                } else {
+                                    null
+                                },
+                            ),
+                        )
+                    }
                     is InvariantHorizontalGeometry -> drawLine(accent, board.screen(start), board.screen(end), invariantWidth.toPx())
                 }
             }
