@@ -1,11 +1,12 @@
 package com.calvinhoang.tieline.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -13,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -68,7 +69,10 @@ fun GamePanel(
                 .fillMaxHeight(.9f)
                 .widthIn(max = 760.dp),
             shape = MaterialTheme.shapes.extraLarge,
-            tonalElevation = 8.dp,
+            // The source panel sits on --surface and its cards on the darker
+            // --paper; surfaceVariant/surface are the translated tokens.
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
             Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -84,6 +88,47 @@ fun GamePanel(
                     "rules" -> RulesPanel()
                     "statistics" -> StatisticsPanel(profile)
                     "settings" -> SettingsPanel(profile.settings, onSettingsChange)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Translated `.foundation-card` / `.processing-rules article` / `.notation-key`
+ * surface: --paper fill inside a hairline border, so every block in the notes
+ * panel closes on all four sides.
+ */
+@Composable
+private fun NotesCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), content = content)
+    }
+}
+
+/**
+ * Translated `repeat(auto-fill, minmax(<minimumCellWidth>, 1fr))`: as many equal
+ * columns as fit the panel, with every cell stretched to its track. A fixed cell
+ * width instead leaves the trailing column short of the panel edge.
+ */
+@Composable
+private fun <T> NotesGrid(
+    items: List<T>,
+    minimumCellWidth: Dp,
+    maximumColumns: Int,
+    cell: @Composable (T) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = (maxWidth / minimumCellWidth).toInt().coerceIn(1, maximumColumns)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items.chunked(columns).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { item -> Box(Modifier.weight(1f)) { cell(item) } }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -161,7 +206,11 @@ private fun StatisticsPanel(profile: PlayerProfile) {
 
 @Composable
 private fun Statistic(label: String, value: String, modifier: Modifier = Modifier) {
-    Card(modifier, colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+    Card(
+        modifier,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
         Column(Modifier.fillMaxWidth().padding(10.dp)) {
             Text(value, style = MaterialTheme.typography.titleLarge)
             Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
@@ -170,7 +219,6 @@ private fun Statistic(label: String, value: String, modifier: Modifier = Modifie
 }
 
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun RulesPanel() {
     var selected by remember { mutableStateOf<RuleConcept?>(null) }
     selected?.let { concept ->
@@ -181,12 +229,10 @@ private fun RulesPanel() {
             item { Text(concept.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() }) }
             concept.reaction?.let { reaction ->
                 item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                        Column(Modifier.fillMaxWidth().padding(14.dp)) {
-                            Text(concept.direction ?: "Phase transition", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                            Text(reaction, style = MaterialTheme.typography.headlineSmall)
-                            concept.transitionNote?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        }
+                    NotesCard {
+                        Text(concept.direction ?: "Phase transition", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        Text(reaction, style = MaterialTheme.typography.headlineSmall)
+                        concept.transitionNote?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
                 }
             }
@@ -198,35 +244,45 @@ private fun RulesPanel() {
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Text("REFERENCE NOTES · PAGES 1–5", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-            Text("Read, classify, then label", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-            Text("Use equilibrium geometry first: identify the diagram family, locate the invariant reaction, and only then assign the phase assemblages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            NotesCard {
+                Text("REFERENCE NOTES · PAGES 1–5", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                Text("Read, classify, then label", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                Text("Use equilibrium geometry first: identify the diagram family, locate the invariant reaction, and only then assign the phase assemblages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         items(FOUNDATION_RULES) { foundation ->
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(foundation.title, fontWeight = FontWeight.SemiBold)
-                    Text(foundation.summary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    foundation.points.forEach { Text("• $it", Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall) }
-                }
+            NotesCard {
+                Text(foundation.title, fontWeight = FontWeight.SemiBold)
+                Text(foundation.summary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                foundation.points.forEach { Text("• $it", Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall) }
             }
         }
         item { Text("Processing definitions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
-        items(PROCESSING_RULES) { (title, detail) -> Text(title, fontWeight = FontWeight.SemiBold); Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-        item { Text("Invariant notation", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }); Text("T temperature · X composition · L liquid · S solid or solid solution · primes/subscripts distinguish structures or compositions.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        items(PROCESSING_RULES) { (title, detail) ->
+            NotesCard {
+                Text(title, fontWeight = FontWeight.SemiBold)
+                Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        item {
+            Text("Invariant notation", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
+            Spacer(Modifier.height(8.dp))
+            NotesCard {
+                Text("T temperature · X composition · L liquid · S solid or solid solution · primes/subscripts distinguish structures or compositions.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         RULE_CATEGORIES.forEach { category ->
             item { Text(category, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
             item {
-                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RULE_CONCEPTS.filter { it.category == category }.forEach { concept ->
-                        Card(
-                            Modifier.size(width = 152.dp, height = 152.dp).clickable { selected = concept },
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            Column(Modifier.padding(9.dp)) {
-                                Box(Modifier.weight(1f)) { ConceptDiagram(concept.diagram) }
-                                Text(concept.title, style = MaterialTheme.typography.labelMedium, maxLines = 2)
-                            }
+                NotesGrid(RULE_CONCEPTS.filter { it.category == category }, minimumCellWidth = 132.dp, maximumColumns = 4) { concept ->
+                    Card(
+                        Modifier.fillMaxWidth().height(152.dp).clickable { selected = concept },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    ) {
+                        Column(Modifier.padding(9.dp)) {
+                            Box(Modifier.weight(1f)) { ConceptDiagram(concept.diagram) }
+                            Text(concept.title, style = MaterialTheme.typography.labelMedium, maxLines = 2)
                         }
                     }
                 }
