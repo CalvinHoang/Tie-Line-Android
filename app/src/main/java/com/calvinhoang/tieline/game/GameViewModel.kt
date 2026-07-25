@@ -26,10 +26,13 @@ import com.calvinhoang.tieline.core.setTool
 import com.calvinhoang.tieline.core.togglePhaseInCell
 import com.calvinhoang.tieline.core.validateSubmit
 import com.calvinhoang.tieline.core.zoomViewportAt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 
 private val difficulties: List<Difficulty> = listOf("easy", "normal", "hard")
+private const val PERSIST_DEBOUNCE_MILLISECONDS = 500L
 
 data class GameUiState(
     val profile: PlayerProfile = defaultProfile(),
@@ -47,6 +50,7 @@ data class GameUiState(
 class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val persistence = GamePersistence(application)
     private val undo = ArrayDeque<ConstructionState>()
+    private var persistJob: Job? = null
 
     var state by mutableStateOf(GameUiState())
         private set
@@ -85,10 +89,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         return value.copy(construction = next)
     }
 
-    private fun persistConstruction(construction: ConstructionState?) {
+    /**
+     * Mirrors the source's deferred persistence (`useDeferredConstructionPersistence`):
+     * edits coalesce for [PERSIST_DEBOUNCE_MILLISECONDS] before one write, and
+     * navigation or lifecycle boundaries flush immediately. Saving is a full
+     * serialize-and-fsync of the construction, so a write per pointer sample —
+     * which is what a pan or pinch produces — stalls the gesture.
+     */
+    private fun persistConstruction(construction: ConstructionState?, immediate: Boolean = false) {
         if (construction == null) return
         val difficulty = state.difficulty
-        viewModelScope.launch { persistence.saveConstruction(construction, difficulty) }
+        persistJob?.cancel()
+        persistJob = viewModelScope.launch {
+            if (!immediate) delay(PERSIST_DEBOUNCE_MILLISECONDS)
+            persistence.saveConstruction(construction, difficulty)
+        }
     }
 
     private fun updateResumeFlag(construction: ConstructionState?) {
@@ -109,12 +124,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun openPanel(value: String) {
         state = synchronizeTimer(state.copy(panel = value))
-        persistConstruction(state.construction)
+        persistConstruction(state.construction, immediate = true)
     }
 
     fun closePanel() {
         state = synchronizeTimer(state.copy(panel = null))
-        persistConstruction(state.construction)
+        persistConstruction(state.construction, immediate = true)
     }
 
     fun start(resume: Boolean = false) {
@@ -145,7 +160,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 ),
             )
             persistence.saveProfile(profile)
-            persistConstruction(state.construction)
+            persistConstruction(state.construction, immediate = true)
             updateResumeFlag(state.construction)
         }
     }
@@ -157,21 +172,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun goHome() {
         state = synchronizeTimer(state.copy(atHome = true, panel = null, studyingResult = false))
-        persistConstruction(state.construction)
+        persistConstruction(state.construction, immediate = true)
         updateResumeFlag(state.construction)
     }
 
     fun setForeground(foreground: Boolean) {
         if (state.foreground == foreground) return
         state = synchronizeTimer(state.copy(foreground = foreground))
-        if (!foreground) persistConstruction(state.construction)
+        if (!foreground) persistConstruction(state.construction, immediate = true)
     }
 
     fun finishOnboarding() {
         val profile = state.profile.copy(onboardingComplete = true)
         state = synchronizeTimer(state.copy(profile = profile))
         viewModelScope.launch { persistence.saveProfile(profile) }
-        persistConstruction(state.construction)
+        persistConstruction(state.construction, immediate = true)
     }
 
     fun updateSettings(settings: GameSettings) {
@@ -323,7 +338,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 else -> "Not correct"
             },
         ))
-        persistConstruction(state.construction)
+        persistConstruction(state.construction, immediate = true)
         if (result.status == "solved" && !current.metrics.continuingUnscored) addRecord("solved", true, next)
         else if (next.metrics.scoredAttemptEnded) addRecord("failed", true, next)
     }
@@ -336,7 +351,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 feedback = "Continuing unscored",
             ),
         )
-        persistConstruction(state.construction)
+        persistConstruction(state.construction, immediate = true)
     }
 
     fun reveal() {
