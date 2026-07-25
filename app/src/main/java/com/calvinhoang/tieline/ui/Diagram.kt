@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -25,15 +26,18 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calvinhoang.tieline.core.ConstructionState
 import com.calvinhoang.tieline.core.FRAME
+import com.calvinhoang.tieline.core.FieldLabelPlacement
 import com.calvinhoang.tieline.core.InvariantHorizontalGeometry
 import com.calvinhoang.tieline.core.LogicalPoint
 import com.calvinhoang.tieline.core.PointerPosition
@@ -66,6 +70,16 @@ private val LightPhasePalette = DarkPhasePalette + mapOf(
     "alpha" to Color(0xFF7E5C10), "alpha1" to Color(0xFF7E5C10),
     "beta" to Color(0xFF66406E), "gamma" to Color(0xFF96421A),
 )
+
+// Board stroke tokens from src/app/styles.css (.board-frame, .geometry-line,
+// .invariant-line) including the :root[data-theme="light"] overrides. Widths are
+// dp because the source declares them in CSS pixels with non-scaling-stroke.
+private val DarkFrameColor = Color(0xFF596068)
+private val LightFrameColor = Color(0xFF5B4F3B)
+private val DarkCurveColor = Color(0xFFDCE1E4)
+private val LightCurveColor = Color(0xFF2B2318)
+
+private data class LabelDraw(val layout: TextLayoutResult, val anchor: SvgPoint)
 
 private data class BoardTransform(
     val size: Size,
@@ -103,9 +117,9 @@ fun PhaseDiagram(
     modifier: Modifier = Modifier,
     interactionDisabled: Boolean = false,
 ) {
-    val text = rememberTextMeasurer()
-    val pointById = state.points.associateBy { it.id }
-    val labels = puzzle.diagramLabels.associateBy { it.id }
+    val text = rememberTextMeasurer(cacheSize = 32)
+    val pointById = remember(state.points) { state.points.associateBy { it.id } }
+    val labels = remember(puzzle.diagramLabels) { puzzle.diagramLabels.associateBy { it.id } }
     val currentState by rememberUpdatedState(state)
     val currentViewportHandler by rememberUpdatedState(onViewportChange)
     val currentTapHandler by rememberUpdatedState(onFieldTap)
@@ -114,6 +128,59 @@ fun PhaseDiagram(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val accent = MaterialTheme.colorScheme.primary
     val paper = MaterialTheme.colorScheme.surface
+    val darkTheme = paper.luminance() < 0.5f
+    val boardSurface = MaterialTheme.colorScheme.surfaceVariant
+    val frameColor = if (darkTheme) DarkFrameColor else LightFrameColor
+    val curveColor = if (darkTheme) DarkCurveColor else LightCurveColor
+    val curveWidth = if (darkTheme) 2.25.dp else 2.dp
+    val invariantWidth = if (darkTheme) 2.8.dp else 2.4.dp
+
+    // Label placement runs a polygon-fitting grid search per field. Keyed like the
+    // source's cache — field plus phase count, validated on polygon identity — so a
+    // pan or pinch reuses the result instead of re-solving every frame.
+    val placementCache = remember(puzzle.id) { mutableMapOf<String, Pair<List<LogicalPoint>, FieldLabelPlacement>>() }
+    val phasePalette = if (darkTheme) DarkPhasePalette else LightPhasePalette
+    val plusColor = if (darkTheme) Color(0xFFAAB2B8) else muted
+
+    // Text measurement is hoisted out of the draw scope: layouts depend on the
+    // labels and the theme, never on the viewport, so they survive every gesture
+    // frame and are rebuilt only when a field's labels actually change.
+    val labelDraws = remember(state.cells, labels, phasePalette, plusColor, ink, text) {
+        state.cells.filter { it.phaseOrder.isNotEmpty() }.map { cell ->
+            val key = "${cell.id}:${cell.phaseOrder.size}"
+            val cached = placementCache[key]
+            val placement = if (cached != null && cached.first === cell.polygon) {
+                cached.second
+            } else {
+                fieldLabelPlacement(cell.polygon, cell.phaseOrder.size).also { placementCache[key] = cell.polygon to it }
+            }
+            val entries = cell.phaseOrder.mapNotNull { id -> labels[id]?.let { label -> label.symbol to label.colorPhaseId } }
+            val value = buildAnnotatedString {
+                entries.forEachIndexed { index, (symbol, colorPhaseId) ->
+                    if (index > 0) withStyle(SpanStyle(color = plusColor)) { append(if (placement.orientation == "vertical") "\n+\n" else " + ") }
+                    withStyle(SpanStyle(color = phasePalette[colorPhaseId] ?: ink)) { append(symbol) }
+                }
+            }
+            LabelDraw(
+                text.measure(value, TextStyle(accent, (16 * placement.scale).sp, fontWeight = FontWeight.SemiBold)),
+                SvgPoint(placement.x, placement.y),
+            )
+        }
+    }
+
+    val axisDraws = remember(puzzle, muted, text) {
+        val labelStyle = TextStyle(muted, 12.sp)
+        val compositionStyle = TextStyle(muted, 11.sp)
+        puzzle.intermediateCompositions.map { site ->
+            LabelDraw(
+                text.measure(site.label, compositionStyle),
+                SvgPoint(logicalToSvg(LogicalPoint(site.compositionBPercent, 0.0)).x, FRAME.bottom + 26),
+            )
+        } + listOf(
+            LabelDraw(text.measure(puzzle.endMemberLabels.left, labelStyle), SvgPoint(FRAME.left, FRAME.bottom + 26)),
+            LabelDraw(text.measure(puzzle.endMemberLabels.right, labelStyle), SvgPoint(FRAME.right, FRAME.bottom + 26)),
+        )
+    }
 
     val accessibilitySummary = buildString {
         append("Phase diagram board. Zoom ")
@@ -170,21 +237,22 @@ fun PhaseDiagram(
     ) {
         val board = BoardTransform(size, state.viewport)
 
-        // Deterministic, low-contrast fibres are the native Canvas equivalent of
-        // the source SVG paper-grain filter. They stay attached to the sheet.
-        for (row in 0 until 22) {
-            val y = (row * 47 % 1000) / 1000f * size.height
-            val start = (row * 83 % 190) / 1000f * size.width
-            drawLine(muted.copy(alpha = 0.035f), Offset(start, y), Offset(size.width, y + (row % 3 - 1) * 1.2f), 0.7f)
-        }
+        // .board-surface: the plot sits on its own plate, a step apart from the
+        // sheet the shell paints.
+        val plateTopLeft = board.screen(SvgPoint(FRAME.left, FRAME.top))
+        val plateBottomRight = board.screen(SvgPoint(FRAME.right, FRAME.bottom))
+        drawRect(
+            boardSurface,
+            topLeft = plateTopLeft,
+            size = Size(plateBottomRight.x - plateTopLeft.x, plateBottomRight.y - plateTopLeft.y),
+        )
 
-        val frameTopLeft = board.screen(SvgPoint(FRAME.left, FRAME.top))
         val frameBottomLeft = board.screen(SvgPoint(FRAME.left, FRAME.bottom))
         val frameTopRight = board.screen(SvgPoint(FRAME.right, FRAME.top))
-        val frameBottomRight = board.screen(SvgPoint(FRAME.right, FRAME.bottom))
-        drawLine(ink, frameTopLeft, frameBottomLeft, 2.4f)
-        drawLine(ink, frameTopRight, frameBottomRight, 2.4f)
-        drawLine(ink, frameBottomLeft, frameBottomRight, 2.4f)
+        val frameWidth = 1.6.dp.toPx()
+        drawLine(frameColor, plateTopLeft, frameBottomLeft, frameWidth)
+        drawLine(frameColor, frameTopRight, plateBottomRight, frameWidth)
+        drawLine(frameColor, frameBottomLeft, plateBottomRight, frameWidth)
 
         state.geometry.forEach { geometry ->
             val start = pointById[geometry.startPointId]?.point ?: return@forEach
@@ -198,47 +266,23 @@ fun PhaseDiagram(
                         moveTo(a.x, a.y)
                         quadraticBezierTo(c.x, c.y, b.x, b.y)
                     },
-                    ink,
-                    style = Stroke(2.2f, cap = StrokeCap.Round),
+                    curveColor,
+                    style = Stroke(curveWidth.toPx(), cap = StrokeCap.Round),
                 )
-                is InvariantHorizontalGeometry -> drawLine(accent, board.screen(start), board.screen(end), 2.4f)
+                is InvariantHorizontalGeometry -> drawLine(accent, board.screen(start), board.screen(end), invariantWidth.toPx())
             }
         }
 
         state.points.forEach { drawCircle(paper, 4.2f, board.screen(it.point)); drawCircle(ink, 3.0f, board.screen(it.point), style = Stroke(1.5f)) }
 
-        val darkTheme = paper.luminance() < 0.5f
-        val phasePalette = if (darkTheme) DarkPhasePalette else LightPhasePalette
-        val plusColor = if (darkTheme) Color(0xFFAAB2B8) else muted
-        state.cells.filter { it.phaseOrder.isNotEmpty() }.forEach { cell ->
-            val placement = fieldLabelPlacement(cell.polygon, cell.phaseOrder.size)
-            val entries = cell.phaseOrder.mapNotNull { id -> labels[id]?.let { label -> Triple(id, label.symbol, label.colorPhaseId) } }
-            val value = buildAnnotatedString {
-                entries.forEachIndexed { index, (_, symbol, colorPhaseId) ->
-                    if (index > 0) withStyle(SpanStyle(color = plusColor)) { append(if (placement.orientation == "vertical") "\n+\n" else " + ") }
-                    withStyle(SpanStyle(color = phasePalette[colorPhaseId] ?: ink)) { append(symbol) }
-                }
-            }
-            val measured = text.measure(
-                value,
-                TextStyle(accent, (16 * placement.scale).sp, fontWeight = FontWeight.SemiBold),
-            )
-            val anchor = board.screen(SvgPoint(placement.x, placement.y))
-            drawText(measured, topLeft = anchor - Offset(measured.size.width / 2f, measured.size.height / 2f))
+        labelDraws.forEach { draw ->
+            val anchor = board.screen(draw.anchor)
+            drawText(draw.layout, topLeft = anchor - Offset(draw.layout.size.width / 2f, draw.layout.size.height / 2f))
         }
 
-        puzzle.intermediateCompositions.forEach { site ->
-            val measured = text.measure(site.label, TextStyle(muted, 11.sp))
-            val anchor = board.screen(SvgPoint(logicalToSvg(LogicalPoint(site.compositionBPercent, 0.0)).x, FRAME.bottom + 26))
-            drawText(measured, topLeft = anchor - Offset(measured.size.width / 2f, 0f))
+        axisDraws.forEach { draw ->
+            val anchor = board.screen(draw.anchor)
+            drawText(draw.layout, topLeft = anchor - Offset(draw.layout.size.width / 2f, 0f))
         }
-
-        fun axisLabel(value: String, point: SvgPoint) {
-            val measured = text.measure(value, TextStyle(muted, 12.sp))
-            val anchor = board.screen(point)
-            drawText(measured, topLeft = anchor - Offset(measured.size.width / 2f, 0f))
-        }
-        axisLabel(puzzle.endMemberLabels.left, SvgPoint(FRAME.left, FRAME.bottom + 26))
-        axisLabel(puzzle.endMemberLabels.right, SvgPoint(FRAME.right, FRAME.bottom + 26))
     }
 }

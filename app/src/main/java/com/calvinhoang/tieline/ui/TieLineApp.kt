@@ -82,7 +82,8 @@ fun TieLineApp(game: GameViewModel = viewModel()) {
     val settings = ui.profile.settings
     TieLineTheme(theme = settings.theme, reducedMotion = settings.reducedMotion) {
         LifecycleTimerEffect(game)
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+        // .game-shell paints --paper; the board plate inside it paints --surface.
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             when {
                 ui.round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 ui.atHome -> HomeScreen(game)
