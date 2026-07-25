@@ -2,7 +2,9 @@ package com.calvinhoang.tieline.core
 
 data class PointerPosition(val x: Double, val y: Double)
 
-fun maximumViewportScale(expectedFieldCount: Int): Double = if (expectedFieldCount >= 16) 6.0 else 3.0
+// Upstream 1401298 raised every diagram to 600%; the field-count split is gone.
+@Suppress("UNUSED_PARAMETER")
+fun maximumViewportScale(expectedFieldCount: Int): Double = 6.0
 
 fun constrainViewport(viewport: ViewportState, maximumScale: Double): ViewportState {
     val scale = viewport.scale.coerceIn(1.0, maximumScale)
@@ -17,7 +19,7 @@ fun zoomViewportAt(
     viewport: ViewportState,
     scale: Double,
     anchor: PointerPosition = PointerPosition(VIEWBOX.width / 2, VIEWBOX.height / 2),
-    maximumScale: Double = 3.0,
+    maximumScale: Double = 6.0,
 ): ViewportState {
     val nextScale = scale.coerceIn(1.0, maximumScale)
     val worldX = (anchor.x - viewport.translateX) / viewport.scale
@@ -32,7 +34,7 @@ fun panViewport(
     viewport: ViewportState,
     deltaX: Double,
     deltaY: Double,
-    maximumScale: Double = 3.0,
+    maximumScale: Double = 6.0,
 ): ViewportState = constrainViewport(
     viewport.copy(
         translateX = viewport.translateX + deltaX,

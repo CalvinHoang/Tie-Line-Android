@@ -1,6 +1,17 @@
 # Source parity ledger
 
-Authoritative source: `CalvinHoang/Tie-Line` `master` at `4e4e35333a447229e8bd73c66c39a572d17d39e0`.
+Authoritative source: `CalvinHoang/Tie-Line` `master` at `bb428d4`.
+
+Previously pinned at `4e4e353`. The six commits between those points touched
+`src/app/App.tsx`, `src/app/styles.css`, `src/canvas/DiagramCanvas.tsx` and the
+Playwright configuration only — no domain module changed — and all three
+behavioral changes are translated:
+
+| Upstream commit | Change | Native counterpart |
+|---|---|---|
+| `b89ae6a` | Remove the paper-grain filter and cache label placement | Grain dropped from `ui/Diagram.kt`; placement cached per field and phase count, validated on polygon identity |
+| `5d0dcaf` | Decouple viewport from React state during gestures; defer construction persistence | `game/GameViewModel.kt` debounces persistence 500ms with immediate flushes at navigation and lifecycle boundaries |
+| `1401298` | Zoom to 600% for every diagram; drop the line-dash animation | `core/Viewport.kt` returns 6.0 unconditionally; the native canvas never had the dash animation |
 
 This repository is a native Android translation of that source tree. Domain behavior is translated, not redesigned. Android substitutions are limited to React/DOM/CSS/localStorage platform seams: Jetpack Compose, Android Canvas/pointer input, lifecycle APIs, DataStore, and Android accessibility semantics.
 
@@ -25,12 +36,12 @@ This repository is a native Android translation of that source tree. Domain beha
 | `src/editor/state.ts` | `core/EditorState.kt` | translated |
 | `src/game/validator.ts` | `core/Validator.kt` | translated |
 | `src/game/persistence.ts` | `game/Persistence.kt` backed by DataStore | translated |
-| `src/canvas/DiagramCanvas.tsx` | `ui/Diagram.kt` native Compose Canvas | translated for the full reachable game surface (label, erase, pan, pinch zoom). The source's point/curve/select editor gestures are unreachable in the shipped game: generated puzzles fix `permittedTools` to label/erase, and the erase/select handlers act only on player-created geometry that labelling puzzles never contain. Touch adaptation: erase clears the tapped field's labels instead of one label glyph per click. |
-| `src/ui/Controls.tsx` | native Compose controls in `ui/TieLineApp.kt` | translated; the game's full reachable control set (labelling palette, erase, undo, clear, submit, viewport) is implemented |
+| `src/canvas/DiagramCanvas.tsx` | `ui/Diagram.kt` native Compose Canvas | translated for the full reachable game surface (label, erase, pan, pinch zoom), including the board plate, per-phase field tints, solid-solution textures, the spinodal unstable overlay, composition-phase link ticks and their selectable phase glyphs. The source's point/curve/select editor gestures are unreachable in the shipped game: generated puzzles fix `permittedTools` to label/erase, and the erase/select handlers act only on player-created geometry that labelling puzzles never contain. Touch adaptations: erase clears the tapped field's labels instead of one label glyph per click, and the placement grid and curve handles have no native counterpart because no reachable tool shows them. Known delta: the native board maps the viewbox non-uniformly where the source uses `preserveAspectRatio="xMidYMid meet"`, so a tall screen stretches the plot vertically instead of letterboxing it. |
+| `src/ui/Controls.tsx` | native Compose controls in `ui/TieLineApp.kt` | translated; the game's full reachable control set (labelling palette, erase, undo, clear, submit, viewport) is implemented. Documented deltas: the phase palette is a dropdown carrying the phase name and position rather than the source's symbol grid, and the undo control is a text button rather than a glyph — both deliberate touch affordances. |
 | `src/ui/InstructionStrip.tsx` | `ui/InstructionStrip.kt` | translated; like the source at the pinned commit, the component is not mounted in the game shell |
 | `src/ui/ConceptDiagram.tsx` | native Canvas concept diagrams in `ui/Rules.kt` | translated schematics; content asserted against the shared reaction registry in the translated suite |
-| `src/app/App.tsx` | `game/GameViewModel.kt` and native Compose screens | product flow translated; remaining visual deltas are documented on the `styles.css` row |
-| `src/app/styles.css` | `ui/Theme.kt` and Compose component styling | dark/light scheme tokens and the full per-phase label palette (including light-theme family overrides and muted "+" separators) translated. Documented deltas: the light theme's Courier Prime/STIX typography swap, the SVG text stroke halo, and CSS keyframe motion use native Compose equivalents instead of exact reproduction. |
+| `src/app/App.tsx` | `game/GameViewModel.kt` and native Compose screens | product flow translated, including the deferred construction persistence added in `5d0dcaf`. Documented delta: the statistics panel adds a daily-streak block with no counterpart in the source. |
+| `src/app/styles.css` | `ui/Theme.kt` and Compose component styling | dark/light scheme tokens, the full per-phase label palette (including light-theme family overrides and muted "+" separators), the board stroke tokens, and the typography are translated. Courier Prime, STIX Two Text and Geist are vendored under `app/src/main/res/font` with their SIL Open Font Licences in `licenses/`; the source's STIX Two Math is substituted by STIX Two Text, which shares the design but omits the mathematical alphabets the game never uses. The text stroke halo is reproduced with a Compose `Stroke` draw style. Documented delta: CSS keyframe motion uses native Compose equivalents instead of exact reproduction. |
 
 Completion requires a native counterpart for every production module above and a translated assertion for every source test case. A compiling sample or partial family set is not parity.
 

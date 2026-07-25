@@ -77,7 +77,7 @@ fun GamePanel(
             Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("TIE-LINE", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, letterSpacing = 2.sp)
+                        Text("Tie-Line", color = MaterialTheme.colorScheme.primary, fontSize = 10.sp, letterSpacing = 2.sp)
                         Text(panel.replaceFirstChar { it.uppercase() }, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                     }
                     IconButton(onClick = onClose, modifier = Modifier.semantics { role = Role.Button; contentDescription = "Close panel" }) { Text("×", fontSize = 28.sp) }
@@ -143,10 +143,14 @@ private fun SettingsPanel(settings: GameSettings, onChange: (GameSettings) -> Un
             Text("Dark, light, or follow the system", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                 listOf("dark" to "Dark", "light" to "Light", "system" to "System").forEach { (value, label) ->
+                    val selected = settings.theme == value
+                    // The source uses a native select, which shows its value without
+                    // decorating the label; the accent border carries that here.
                     OutlinedButton(
                         onClick = { onChange(settings.copy(theme = value)) },
-                        modifier = Modifier.weight(1f).selectable(settings.theme == value, onClick = { onChange(settings.copy(theme = value)) }, role = Role.RadioButton),
-                    ) { Text(if (settings.theme == value) "✓ $label" else label) }
+                        modifier = Modifier.weight(1f).selectable(selected, onClick = { onChange(settings.copy(theme = value)) }, role = Role.RadioButton),
+                        border = BorderStroke(if (selected) 2.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
+                    ) { Text(label, color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
                 }
             }
         }
@@ -192,12 +196,12 @@ private fun StatisticsPanel(profile: PlayerProfile) {
             item { Text("No scored rounds yet.", color = MaterialTheme.colorScheme.onSurfaceVariant) }
         } else {
             items(profile.history.asReversed().take(8), key = { "${it.puzzleId}:${it.completedAt}" }) { record ->
+                // The source's recent list carries the round and its outcome only.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
                         Text("${record.difficulty.replaceFirstChar { it.uppercase() }} · ${record.family.replace('-', ' ')}", maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${record.outcome} · ${formatElapsed(record.elapsedMilliseconds)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
-                    Text("${record.submissions} submit${if (record.submissions == 1) "" else "s"}", style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
@@ -245,7 +249,7 @@ private fun RulesPanel() {
     LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             NotesCard {
-                Text("REFERENCE NOTES · PAGES 1–5", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                Text("Reference notes · pages 1–5", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
                 Text("Read, classify, then label", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 Text("Use equilibrium geometry first: identify the diagram family, locate the invariant reaction, and only then assign the phase assemblages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
