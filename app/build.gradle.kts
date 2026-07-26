@@ -1,7 +1,17 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Release signing is opt-in. The keystore lives outside the repository and its
+// location and passwords come from local.properties, which is gitignored, so a
+// fresh clone still builds — it just produces an unsigned release APK.
+val localProperties = Properties().apply {
+    val file = rootProject.file("local.properties")
+    if (file.exists()) file.inputStream().use(::load)
 }
 
 android {
@@ -16,6 +26,27 @@ android {
         versionName = "0.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    signingConfigs {
+        val storePath = localProperties.getProperty("RELEASE_STORE_FILE")
+        if (storePath != null) {
+            create("release") {
+                storeFile = file(storePath)
+                storePassword = localProperties.getProperty("RELEASE_STORE_PASSWORD")
+                keyAlias = localProperties.getProperty("RELEASE_KEY_ALIAS")
+                keyPassword = localProperties.getProperty("RELEASE_KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Absent on machines without the keystore; assembleRelease then leaves
+            // the APK unsigned rather than falling back to the debug key, so a
+            // debug-signed build can never be mistaken for a release artifact.
+            signingConfig = signingConfigs.findByName("release")
+        }
     }
 
     buildFeatures {
