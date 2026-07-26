@@ -1,6 +1,5 @@
 package com.calvinhoang.tieline.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,9 +51,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -66,8 +63,10 @@ import com.calvinhoang.tieline.core.activeMilliseconds
 import com.calvinhoang.tieline.core.formatElapsed
 import com.calvinhoang.tieline.core.maximumViewportScale
 import com.calvinhoang.tieline.game.GameViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 private data class DifficultyInfo(val id: Difficulty, val label: String, val detail: String)
 private val DIFFICULTIES = listOf(
@@ -81,12 +80,21 @@ fun TieLineApp(game: GameViewModel = viewModel()) {
     val ui = game.state
     val settings = ui.profile.settings
     TieLineTheme(theme = settings.theme, reducedMotion = settings.reducedMotion) {
+        LaunchedEffect(Unit) {
+            // Rules.kt contains the immutable geometry for the full reference
+            // catalogue. Initialise it off the UI thread once the first Home
+            // frame has had a chance to draw, rather than on the first Rules tap.
+            delay(250)
+            withContext(Dispatchers.Default) {
+                check(warmRuleCatalogue() > 0)
+            }
+        }
         LifecycleTimerEffect(game)
         // .game-shell paints --paper; the board plate inside it paints --surface.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             when {
-                ui.round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 ui.atHome -> HomeScreen(game)
+                ui.round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else -> GameScreen(game)
             }
 
@@ -138,19 +146,27 @@ private fun HomeScreen(game: GameViewModel) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
+            // .home-title takes the root face in each theme — Courier Prime in the
+            // light print plate, Geist in dark — not the serif heading face.
             Text(
                 "TIE-LINE",
                 fontSize = 42.sp,
-                fontFamily = FontFamily.Monospace,
+                fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = 5.sp,
                 modifier = Modifier.semantics { heading() },
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { game.cycleDifficulty(-1) }, modifier = Modifier.semantics { contentDescription = "Previous difficulty" }.testTag("previous-difficulty")) { Text("‹", fontSize = 32.sp) }
+                // The source carries a detail string per difficulty but the home
+                // switcher renders the label alone.
                 Column(Modifier.width(230.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(info.label, style = MaterialTheme.typography.titleLarge)
-                    Text(info.detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
+                    // .difficulty-switcher holds a plain span, so it keeps the root
+                    // face rather than the serif heading face.
+                    Text(
+                        info.label,
+                        style = MaterialTheme.typography.titleLarge.copy(fontFamily = MaterialTheme.typography.bodyLarge.fontFamily),
+                    )
                 }
                 IconButton(onClick = { game.cycleDifficulty(1) }, modifier = Modifier.semantics { contentDescription = "Next difficulty" }.testTag("next-difficulty")) { Text("›", fontSize = 32.sp) }
             }
@@ -205,6 +221,7 @@ private fun GameScreen(game: GameViewModel) {
                     onFieldTap = game::tapField,
                     onViewportChange = game::setViewport,
                     modifier = Modifier.fillMaxSize().testTag("phase-diagram"),
+                    onSelectPhase = game::selectPhase,
                     interactionDisabled = failureOpen,
                 )
             }
@@ -345,7 +362,7 @@ private fun FailureDialog(game: GameViewModel, elapsed: String) {
     val round = game.state.round ?: return
     AlertDialog(
         onDismissRequest = {},
-        title = { Column { Text("SCORED ATTEMPT ENDED", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Choose what happens next") } },
+        title = { Column { Text("Scored attempt ended", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Choose what happens next") } },
         text = { OutcomeSummary(elapsed, state.metrics.submitCount, round.puzzle.expectedFieldCount, round.puzzle.title, round.seed.toString()) },
         confirmButton = {
             Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -368,7 +385,7 @@ private fun CompletionDialog(game: GameViewModel, elapsed: String) {
     val round = game.state.round ?: return
     AlertDialog(
         onDismissRequest = {},
-        title = { Column { Text(if (state.metrics.continuingUnscored) "UNSCORED" else "ROUND COMPLETE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Diagram solved") } },
+        title = { Column { Text(if (state.metrics.continuingUnscored) "Unscored" else "Round complete", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Diagram solved") } },
         text = { OutcomeSummary(elapsed, state.metrics.submitCount, round.puzzle.expectedFieldCount, round.puzzle.title, round.seed.toString()) },
         confirmButton = { Button(game::studyResult) { Text("Study diagram") } },
         dismissButton = { Row { TextButton(game::goHome) { Text("Menu") }; TextButton(game::newPuzzle) { Text("Next") } } },
@@ -401,7 +418,7 @@ private fun OutcomeMetric(label: String, value: String, modifier: Modifier) {
 private fun OnboardingDialog(game: GameViewModel) {
     AlertDialog(
         onDismissRequest = {},
-        title = { Column { Text("TIE-LINE", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Label the phase diagram.") } },
+        title = { Column { Text("Tie-Line", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall); Text("Label the phase diagram.") } },
         text = { Text("1. Choose a phase symbol.\n2. Tap every field where it belongs.\n3. Label each invariant line when one is present.") },
         confirmButton = { Button(game::finishOnboarding, Modifier.fillMaxWidth()) { Text("Start labelling") } },
     )

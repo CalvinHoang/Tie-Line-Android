@@ -33,6 +33,75 @@ private fun auditFieldForCell(cell: ExtractedCell, solution: HiddenSolution) =
     solution.expectedFields.find { sameLogicalPoint(it.witnessPoint, cell.labelPoint) }
         ?: solution.expectedFields.find { pointInPolygon(it.witnessPoint, cell.polygon) }
 
+private fun auditBoundaryJunctions(
+    puzzle: PuzzleDefinition,
+    solution: HiddenSolution,
+    violations: MutableList<EquilibriumViolation>,
+) {
+    val pointByRole = solution.points.associate { it.roleId to it.point }
+    val halfEdgeDegree = mutableMapOf<String, Int>()
+    fun add(roleId: String, count: Int) {
+        halfEdgeDegree[roleId] = halfEdgeDegree.getOrDefault(roleId, 0) + count
+    }
+    fun equilibriumBoundary(curve: SolutionCurve): Boolean {
+        if (curve.fieldBoundary == false) return false
+        val kind = curve.boundaryKind ?: boundaryKindForRole(curve.semanticRole)
+        return BOUNDARY_RULES.getValue(kind).equilibriumBoundary
+    }
+
+    solution.curves.filter(::equilibriumBoundary).forEachIndexed { index, curve ->
+        if (pointByRole[curve.startRoleId] == null || pointByRole[curve.endRoleId] == null) {
+            auditAdd(
+                violations,
+                "boundary-endpoints-exist",
+                "geometry",
+                "Equilibrium boundary ${index + 1} references a missing endpoint role.",
+                listOf("generated-curve:$index"),
+            )
+        }
+        add(curve.startRoleId, 1)
+        add(curve.endRoleId, 1)
+    }
+    solution.invariants.forEach { invariant ->
+        add(invariant.startRoleId, 1)
+        invariant.interiorRoleIds.forEach { add(it, 2) }
+        add(invariant.endRoleId, 1)
+    }
+
+    fun onFrame(point: LogicalPoint) =
+        abs(point.compositionBPercent - puzzle.compositionMinPercentB) <= AUDIT_EPSILON ||
+            abs(point.compositionBPercent - puzzle.compositionMaxPercentB) <= AUDIT_EPSILON ||
+            abs(point.temperatureCelsius - puzzle.temperatureMinCelsius) <= AUDIT_EPSILON ||
+            abs(point.temperatureCelsius - puzzle.temperatureMaxCelsius) <= AUDIT_EPSILON
+
+    halfEdgeDegree.forEach { (roleId, degree) ->
+        val point = pointByRole[roleId] ?: return@forEach
+        if (!onFrame(point) && degree < 2) {
+            auditAdd(
+                violations,
+                "interior-boundary-not-dangling",
+                "topology",
+                "Boundary node $roleId has graph degree $degree inside the diagram; an equilibrium boundary must meet another boundary or terminate on the frame.",
+                listOf("point:$roleId"),
+            )
+        }
+    }
+    solution.invariants.forEachIndexed { index, invariant ->
+        invariant.interiorRoleIds.forEach { roleId ->
+            val degree = halfEdgeDegree.getOrDefault(roleId, 0)
+            if (degree < 3) {
+                auditAdd(
+                    violations,
+                    "invariant-interior-junction-degree",
+                    "topology",
+                    "Invariant ${index + 1} interior composition $roleId has graph degree $degree; the horizontal contributes two half-edges and at least one phase boundary must meet it.",
+                    listOf("generated-horizontal:$index", "point:$roleId"),
+                )
+            }
+        }
+    }
+}
+
 private fun auditInvariantReactions(
     puzzle: PuzzleDefinition,
     solution: HiddenSolution,
@@ -60,7 +129,8 @@ private fun auditInvariantReactions(
 
         val uniquePhases = invariant.expectedAssemblage.distinct()
         if (uniquePhases.size != 3 || invariant.expectedAssemblage.size != 3) {
-            auditAdd(violations, "binary-invariant-three-phases", "phase-rule", "Invariant ${index + 1} must contain exactly three distinct phases.", listOf(id))
+            val degrees = if (uniquePhases.isEmpty()) "undefined" else condensedBinaryDegreesOfFreedom(uniquePhases.size).toString()
+            auditAdd(violations, "binary-invariant-three-phases", "phase-rule", "Invariant ${index + 1} must contain exactly three distinct phases so fixed-pressure binary F = 3 - P = 0 (observed F=$degrees).", listOf(id))
         }
         if (uniquePhases.any { it !in phaseById }) {
             auditAdd(violations, "invariant-phases-defined", "phase-model", "Invariant ${index + 1} references an undefined phase.", listOf(id))
@@ -91,6 +161,37 @@ private fun auditInvariantReactions(
         val mappedRoles = uniquePhases.map { invariant.phaseCompositionRoleIds?.get(it) }
         if (mappedRoles.any { it == null } || mappedRoles.distinct().size != 3 || mappedRoles.any { it !in orderedRoles }) {
             auditAdd(violations, "reaction-composition-ownership", "reaction", "Invariant ${index + 1} must assign one distinct composition role to every phase.", listOf(id))
+        }
+        if (invariant.reactionType == "eutectoid" && reactants.size == 1 && products.size == 2) {
+            fun normalizedIncidence(fields: List<List<String>>) =
+                fields.map { it.toSet() }.toSet()
+
+            val parent = reactants.single()
+            val orderedProducts = products.sortedBy { phaseId ->
+                invariant.phaseCompositionRoleIds?.get(phaseId)
+                    ?.let(pointByRole::get)
+                    ?.compositionBPercent
+                    ?: Double.POSITIVE_INFINITY
+            }
+            val requiredAbove = setOf(
+                setOf(orderedProducts[0], parent),
+                setOf(parent, orderedProducts[1]),
+            )
+            val requiredBelow = setOf(setOf(orderedProducts[0], orderedProducts[1]))
+            val incidence = invariant.incidence
+            if (incidence != null &&
+                (normalizedIncidence(incidence.above) != requiredAbove ||
+                normalizedIncidence(incidence.below) != requiredBelow
+                )
+            ) {
+                auditAdd(
+                    violations,
+                    "eutectoid-parent-field-incidence",
+                    "reaction",
+                    "Eutectoid ${index + 1} must have product + parent and parent + product fields immediately above the invariant, and the two-product field immediately below it. The parent may be any solid phase; this rule is based on reaction roles, not A/B edge position.",
+                    listOf(id, parent) + orderedProducts,
+                )
+            }
         }
         if (invariant.reactionType == "monotectoid") {
             val parent = phaseById[reactants.first()]
@@ -397,15 +498,17 @@ fun auditPhaseEquilibria(puzzle: PuzzleDefinition, solution: HiddenSolution): Ph
     solution.expectedFields.forEach { field ->
         val unique = field.expectedAssemblage.distinct()
         if (unique.size != field.expectedAssemblage.size || unique.size !in 1..2) {
-            auditAdd(violations, "binary-field-phase-count", "phase-rule", "Field ${field.role} must contain one or two distinct phases.")
+            val degrees = if (unique.isEmpty()) "undefined" else condensedBinaryDegreesOfFreedom(unique.size).toString()
+            auditAdd(violations, "binary-field-phase-count", "phase-rule", "Field ${field.role} must contain one or two distinct phases (fixed-pressure binary F = 3 - P; observed F=$degrees).")
         }
         if (unique.any { it !in phaseById }) {
             auditAdd(violations, "field-phases-defined", "phase-model", "Field ${field.role} references an undefined phase.")
         }
     }
 
+    val pointByRole = solution.points.associate { it.roleId to it.point }
     solution.invariants.forEachIndexed { invariantIndex, invariant ->
-        if (invariant.incidence == null && invariant.reactionType != "catatectic") return@forEachIndexed
+        if (invariant.incidence == null && invariant.reactionType !in setOf("catatectic", "eutectoid")) return@forEachIndexed
         val adjacent = cells.mapIndexedNotNull { cellIndex, cell ->
             mappedFields[cellIndex]?.takeIf { cell.boundary.any { edge -> edge.geometryId == "generated-horizontal:$invariantIndex" } }
                 ?.let { cell to it }
@@ -417,15 +520,34 @@ fun auditPhaseEquilibria(puzzle: PuzzleDefinition, solution: HiddenSolution): Ph
         fun assemblageKey(phases: List<String>) = phases.sorted().joinToString("+")
         val above = keys(true)
         val below = keys(false)
+        val derivedEutectoid = if (invariant.reactionType == "eutectoid") {
+            val parent = invariant.reactantPhaseIds.orEmpty().singleOrNull()
+            val products = invariant.productPhaseIds.orEmpty().sortedBy { phaseId ->
+                invariant.phaseCompositionRoleIds?.get(phaseId)
+                    ?.let(pointByRole::get)
+                    ?.compositionBPercent
+                    ?: Double.POSITIVE_INFINITY
+            }
+            if (parent != null && products.size == 2) {
+                InvariantIncidence(
+                    above = listOf(listOf(products[0], parent), listOf(parent, products[1])),
+                    below = listOf(listOf(products[0], products[1])),
+                )
+            } else {
+                null
+            }
+        } else {
+            null
+        }
         val leftProduct = invariant.expectedAssemblage.getOrNull(0)
         val parent = invariant.expectedAssemblage.getOrNull(1)
         val rightProduct = invariant.expectedAssemblage.getOrNull(2)
-        val expectedAbove = invariant.incidence?.above?.map(::assemblageKey)?.toSet()
+        val expectedAbove = (derivedEutectoid ?: invariant.incidence)?.above?.map(::assemblageKey)?.toSet()
             ?: setOfNotNull(
                 if (leftProduct != null && parent != null) assemblageKey(listOf(leftProduct, parent)) else null,
                 if (parent != null && rightProduct != null) assemblageKey(listOf(parent, rightProduct)) else null,
             )
-        val expectedBelow = invariant.incidence?.below?.map(::assemblageKey)?.toSet()
+        val expectedBelow = (derivedEutectoid ?: invariant.incidence)?.below?.map(::assemblageKey)?.toSet()
             ?: setOfNotNull(if (leftProduct != null && rightProduct != null) assemblageKey(listOf(leftProduct, rightProduct)) else null)
         if (above != expectedAbove || below != expectedBelow) {
             val ruleId = if (invariant.reactionType == "catatectic") "catatectic-decomposition-incidence" else "invariant-local-incidence"
@@ -512,6 +634,7 @@ fun auditPhaseEquilibria(puzzle: PuzzleDefinition, solution: HiddenSolution): Ph
         }
     }
 
+    auditBoundaryJunctions(puzzle, solution, violations)
     auditInvariantReactions(puzzle, solution, phaseById, violations)
     auditPhaseModels(puzzle, solution, cells, phaseById, violations)
     auditSpinodal(solution, diagram, cells, violations)

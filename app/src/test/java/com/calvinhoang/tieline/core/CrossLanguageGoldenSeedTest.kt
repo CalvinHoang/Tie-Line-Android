@@ -1,6 +1,6 @@
 package com.calvinhoang.tieline.core
 
-import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.security.MessageDigest
 import java.util.Locale
@@ -62,7 +62,7 @@ class CrossLanguageGoldenSeedTest {
         .digest(value.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
-    @Test fun androidRoundsMatchTypeScriptGoldenSeeds() {
+    @Test fun androidRoundsMatchPinnedSourceOrDocumentedCorrections() {
         val sourceHashes = listOf(
             Triple(0u, "easy", "7560eca91b9c3c6cdc9070a219bd9631ff733abe737cfb4aa1e5073d96c00e37"),
             Triple(1u, "easy", "44f56a1f0633075f67b46d4be2cec3865f136928555173c1f26b2cf4e8a29d49"),
@@ -96,10 +96,22 @@ class CrossLanguageGoldenSeedTest {
             Triple(UInt.MAX_VALUE, "hard", "c433e95b89353c6192906041968a51320b4c63948cf10a80c525010efd465726"),
         )
 
-        sourceHashes.forEach { (seed, difficulty, expectedHash) ->
+        // These source seeds exercise the deliberate terminal-solution seam
+        // repair documented in SOURCE_PARITY.md. Their Android hashes pin the
+        // corrected topology; every other seed must remain byte-identical to
+        // the TypeScript source hash above.
+        val correctedAndroidHashes = mapOf(
+            Pair(77u, "normal") to "03376de6c4aa87ffc2421edbd1659e681b4a36ea43e4a9a951ea07642d44ae78",
+            Pair(21u, "hard") to "d32bc1666322a738b921b47bc89f82c4ff85b381c193be7ecd8f0558c9388237",
+        )
+
+        val mismatches = sourceHashes.mapNotNull { (seed, difficulty, sourceHash) ->
             val canonical = fingerprint(generateRound(seed, difficulty))
             if (System.getProperty("golden.verbose") == "true") println("GOLDEN[$difficulty:$seed]=$canonical")
-            assertEquals("$difficulty seed $seed", expectedHash, sha256(canonical))
+            val actualHash = sha256(canonical)
+            val expectedHash = correctedAndroidHashes[Pair(seed, difficulty)] ?: sourceHash
+            if (actualHash == expectedHash) null else "$difficulty seed $seed expected $expectedHash but was $actualHash"
         }
+        assertTrue(mismatches.joinToString("\n"), mismatches.isEmpty())
     }
 }

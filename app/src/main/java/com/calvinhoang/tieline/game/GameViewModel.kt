@@ -26,9 +26,11 @@ import com.calvinhoang.tieline.core.setTool
 import com.calvinhoang.tieline.core.togglePhaseInCell
 import com.calvinhoang.tieline.core.validateSubmit
 import com.calvinhoang.tieline.core.zoomViewportAt
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
 
 private val difficulties: List<Difficulty> = listOf("easy", "normal", "hard")
@@ -57,21 +59,16 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         viewModelScope.launch {
-            val profile = persistence.loadProfile()
-            val seed = persistence.loadPuzzleSeed(profile.lastDifficulty)
-                ?: createPuzzleSeed().also { persistence.savePuzzleSeed(it, profile.lastDifficulty) }
-            val round = generateRound(seed, profile.lastDifficulty)
+            val home = withContext(Dispatchers.IO) {
+                persistence.loadHomeState(difficulties)
+            }
             state = state.copy(
-                profile = profile,
-                difficulty = profile.lastDifficulty,
-                round = round,
-                resumableDifficulties = loadResumableDifficulties(),
+                profile = home.profile,
+                difficulty = home.profile.lastDifficulty,
+                resumableDifficulties = home.resumableDifficulties,
             )
         }
     }
-
-    private suspend fun loadResumableDifficulties(): Set<Difficulty> =
-        difficulties.filterTo(mutableSetOf()) { persistence.hasResumableConstruction(it) }
 
     private fun failureOpen(value: GameUiState = state): Boolean = value.construction?.let {
         it.metrics.scoredAttemptEnded && !it.metrics.continuingUnscored && !it.revealed
@@ -136,16 +133,27 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val difficulty = state.difficulty
             val previousSeed = state.round?.takeIf { it.difficulty == difficulty }?.seed
-            val seed = if (resume) {
-                persistence.loadPuzzleSeed(difficulty) ?: createPuzzleSeed()
-            } else {
-                generateSequence(::createPuzzleSeed).first { it != previousSeed }
-                    .also { persistence.clearConstruction(difficulty) }
+            val seed = withContext(Dispatchers.IO) {
+                val selected = if (resume) {
+                    persistence.loadPuzzleSeed(difficulty) ?: createPuzzleSeed()
+                } else {
+                    generateSequence(::createPuzzleSeed).first { it != previousSeed }
+                        .also { persistence.clearConstruction(difficulty) }
+                }
+                persistence.savePuzzleSeed(selected, difficulty)
+                selected
             }
-            persistence.savePuzzleSeed(seed, difficulty)
-            val round = generateRound(seed, difficulty)
-            val stored = if (resume) persistence.loadConstruction(round.puzzle.id, difficulty) else null
-            val construction = stored ?: createLabelingState(round.puzzle, round.solution)
+            val round = withContext(Dispatchers.Default) { generateRound(seed, difficulty) }
+            val stored = if (resume) {
+                withContext(Dispatchers.IO) {
+                    persistence.loadConstruction(round.puzzle.id, difficulty)
+                }
+            } else {
+                null
+            }
+            val construction = stored ?: withContext(Dispatchers.Default) {
+                createLabelingState(round.puzzle, round.solution)
+            }
             val profile = state.profile.copy(lastDifficulty = difficulty)
             undo.clear()
             state = synchronizeTimer(
@@ -159,7 +167,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     feedback = null,
                 ),
             )
-            persistence.saveProfile(profile)
+            viewModelScope.launch(Dispatchers.IO) { persistence.saveProfile(profile) }
             persistConstruction(state.construction, immediate = true)
             updateResumeFlag(state.construction)
         }

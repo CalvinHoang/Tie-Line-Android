@@ -6,6 +6,47 @@ import org.junit.Test
 
 class PhaseEquilibriaAuditParityTest {
     @Test
+    fun eutectoidIncidenceIsDerivedFromReactionRoles() {
+        val generated = generateSolidDecompositionSystem(7u, reactionType = "eutectoid")
+        val adapted = adaptPhaseIdentities(generated.puzzle, generated.solution)
+        val index = adapted.solution.invariants.indexOfFirst { it.reactionType == "eutectoid" }
+        assertTrue(index >= 0)
+        val invariant = adapted.solution.invariants[index]
+        val parent = invariant.reactantPhaseIds.orEmpty().single()
+        val products = invariant.productPhaseIds.orEmpty()
+        val invalidIncidence = InvariantIncidence(
+            above = listOf(listOf(products[0], products[1])),
+            below = listOf(listOf(products[0], parent), listOf(parent, products[1])),
+        )
+        val invariants = adapted.solution.invariants.toMutableList()
+        invariants[index] = invariant.copy(incidence = invalidIncidence)
+
+        val audit = auditPhaseEquilibria(adapted.puzzle, adapted.solution.copy(invariants = invariants))
+
+        assertFalse(audit.valid)
+        assertTrue(audit.violations.any { it.ruleId == "eutectoid-parent-field-incidence" })
+    }
+
+    @Test
+    fun eutectoidParentCanBeAnIntermediateSolidSolution() {
+        val round = (0u..63u)
+            .asSequence()
+            .map { generateRound(it, "hard") }
+            .first { candidate ->
+                val phaseById = candidate.puzzle.phases.associateBy { it.id }
+                candidate.solution.invariants.any { invariant ->
+                    invariant.reactionType == "eutectoid" &&
+                        invariant.reactantPhaseIds.orEmpty().singleOrNull()
+                            ?.let { phaseById[it]?.kind == "intermediate-solid-solution" } == true
+                }
+            }
+
+        val audit = auditPhaseEquilibria(round.puzzle, round.solution)
+
+        assertTrue(audit.violations.joinToString { "${it.ruleId}: ${it.message}" }, audit.valid)
+    }
+
+    @Test
     fun phaseFamilyVariantRequiresItsOwnFiniteDomain() {
         val generated = generateSubsolidusPolymorph(4u)
         val adapted = adaptPhaseIdentities(generated.puzzle, generated.solution)

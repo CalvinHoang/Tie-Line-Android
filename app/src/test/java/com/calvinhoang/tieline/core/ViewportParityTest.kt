@@ -4,8 +4,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class ViewportParityTest {
-    @Test fun denseDiagramsAllowSixTimesZoom() {
-        assertEquals(3.0, maximumViewportScale(15), 0.0)
+    @Test fun everyDiagramAllowsSixTimesZoom() {
+        // Upstream 1401298: the field-count split was removed and all diagrams
+        // zoom to 600%.
+        assertEquals(6.0, maximumViewportScale(4), 0.0)
+        assertEquals(6.0, maximumViewportScale(15), 0.0)
         assertEquals(6.0, maximumViewportScale(16), 0.0)
     }
 
