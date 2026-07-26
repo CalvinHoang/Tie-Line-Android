@@ -976,11 +976,36 @@ private fun expandReactionKernel(base: GeneratedRound, seed: UInt, difficulty: D
     ) }
     val solutionId = "$difficulty-rule-composed-v1-$seed"
     val originalHasSingle = base.solution.expectedFields.any { it.expectedAssemblage == listOf(originalRight.id) }
+    val seamIsTerminalSolution = appendedCount > 0 &&
+        originalHasSingle &&
+        originalRight.kind != "line-compound" &&
+        base.family in setOf("complete-solid-solution", "maximum-melting", "minimum-melting") &&
+        originalRight.phaseFamilyId == null &&
+        originalRight.labelEquivalenceGroup == null
     val inventory = base.puzzle.phases.mapTo(mutableListOf()) { phase ->
         val scaled = phase.copy(fixedCompositionBPercent = phase.fixedCompositionBPercent?.times(xScale))
         when {
             appendedCount == 0 -> scaled
-            phase.id == originalRight.id -> scaled.copy(id = seamPhaseId, kind = if (phase.kind == "line-compound" || !originalHasSingle) "line-compound" else "intermediate-solid-solution", compositionGroupId = originalRight.id, compositionSiteId = originalRight.id, fixedCompositionBPercent = seamX)
+            phase.id == originalRight.id && seamIsTerminalSolution -> scaled.copy(
+                id = seamPhaseId,
+                kind = "terminal-solid",
+                compositionGroupId = null,
+                compositionSiteId = null,
+                fixedCompositionBPercent = null,
+                compositionRole = "a-terminal",
+                partialSolubility = true,
+            )
+            phase.id == originalRight.id -> scaled.copy(
+                id = seamPhaseId,
+                kind = if (phase.kind == "line-compound" || !originalHasSingle) {
+                    "line-compound"
+                } else {
+                    "intermediate-solid-solution"
+                },
+                compositionGroupId = originalRight.id,
+                compositionSiteId = originalRight.id,
+                fixedCompositionBPercent = seamX,
+            )
             originalRight.compositionGroupId != null && phase.compositionGroupId == originalRight.compositionGroupId -> scaled.copy(compositionGroupId = originalRight.id)
             else -> scaled
         }
@@ -1036,11 +1061,18 @@ private fun expandReactionKernel(base: GeneratedRound, seed: UInt, difficulty: D
             }
         }
     }
-    return finishComposedKernel(seed, difficulty, base, solutionId, topLiquid, seamX, xScale, appendedCount, points, curves, invariants, inventory, segments, boundaries, solidModuleCount, targetIntermediates, random, baseRegions.map { Triple(it.polygon, it.touchesRight, it.field) }, ::remapAssemblage, usedIds)
+    return finishComposedKernel(
+        seed, difficulty, base, solutionId, topLiquid, seamX, xScale, appendedCount,
+        seamIsTerminalSolution, points, curves, invariants, inventory, segments,
+        boundaries, solidModuleCount, targetIntermediates, random,
+        baseRegions.map { Triple(it.polygon, it.touchesRight, it.field) },
+        ::remapAssemblage, usedIds,
+    )
 }
 
 private fun finishComposedKernel(
     seed: UInt, difficulty: Difficulty, base: GeneratedRound, solutionId: String, topLiquid: String, seamX: Double, xScale: Double, appendedCount: Int,
+    seamIsTerminalSolution: Boolean,
     points: MutableList<HiddenPointSolution>, curves: MutableList<SolutionCurve>, invariants: MutableList<HiddenInvariantSolution>, inventory: MutableList<PhaseDefinition>,
     segments: MutableList<ComposedSegment>, boundaries: MutableList<BoundaryPhase>, solidModuleCount: Int, targetIntermediates: Int, random: SeededRandom,
     baseRegions: List<Triple<List<LogicalPoint>, Boolean, ExpectedFieldSpec?>>, remapAssemblage: (List<String>) -> List<String>,
@@ -1089,6 +1121,64 @@ private fun finishComposedKernel(
         modules += ComposedSolidModule(segment.index, reaction, parentId, parentX, temperature, vertical, partial, fieldCurves)
     }
 
+    data class SeamCurve(
+        val id: String,
+        val start: LogicalPoint,
+        val control: LogicalPoint,
+        val end: LogicalPoint,
+        val rightAssemblage: List<String>,
+    )
+    val seamCurves = mutableListOf<SeamCurve>()
+    if (seamIsTerminalSolution) {
+        val boundary = boundaries.first()
+        val endpointRole = boundary.rightEndpointRole
+            ?: error("$solutionId cannot terminate its seam solution at the first eutectic.")
+        val peakRole = boundary.peakRoleId
+            ?: error("$solutionId cannot melt its seam solution congruently.")
+        val endpoint = points.first { it.roleId == endpointRole }.point
+        val peak = points.first { it.roleId == peakRole }.point
+        val width = min(3.5, (100 - seamX) / appendedCount * .14)
+        val lowRole = "${boundary.groupId}-terminal-solvus-low"
+        val low = point(seamX - width, 0.0)
+        points += HiddenPointSolution(lowRole, low)
+
+        fun addSeamCurve(
+            startRole: String,
+            endRole: String,
+            start: LogicalPoint,
+            control: LogicalPoint,
+            end: LogicalPoint,
+            semanticRole: String,
+            boundaryKind: String,
+            rightAssemblage: List<String>,
+        ) {
+            val id = "generated-curve:${curves.size}"
+            curves += SolutionCurve(startRole, endRole, control, semanticRole, boundaryKind)
+            seamCurves += SeamCurve(id, start, control, end, rightAssemblage)
+        }
+
+        addSeamCurve(
+            lowRole,
+            endpointRole,
+            low,
+            point(seamX - width * .65, endpoint.temperatureCelsius * .5),
+            endpoint,
+            "${boundary.groupId}-terminal-solvus",
+            "solvus",
+            listOf(boundary.phaseId, segments.first().rightPhaseId),
+        )
+        addSeamCurve(
+            endpointRole,
+            peakRole,
+            endpoint,
+            point(seamX - width * .45, (endpoint.temperatureCelsius + peak.temperatureCelsius) * .5),
+            peak,
+            "${boundary.groupId}-terminal-solidus",
+            "solidus",
+            listOf(topLiquid, boundary.phaseId),
+        )
+    }
+
     boundaries.filter { it.partialSolubility }.forEach { boundary ->
         val leftRole = boundary.leftEndpointRole ?: error("$solutionId cannot bound partial-solubility phase ${boundary.phaseId}.")
         val rightRole = boundary.rightEndpointRole ?: error("$solutionId cannot bound partial-solubility phase ${boundary.phaseId}.")
@@ -1106,7 +1196,7 @@ private fun finishComposedKernel(
         boundary.fieldCurveIds = first to "generated-curve:${curves.lastIndex}"
     }
 
-    boundaries.dropLast(1).filter { !it.partialSolubility }.forEach { boundary ->
+    boundaries.dropLast(1).filter { !it.partialSolubility && !(seamIsTerminalSolution && it === boundaries.first()) }.forEach { boundary ->
         val bottomRole = "${boundary.groupId}-composed-bottom"
         if (points.none { abs(it.point.compositionBPercent - boundary.x) < .001 && it.point.temperatureCelsius == 0.0 }) points += HiddenPointSolution(bottomRole, point(boundary.x, 0.0))
         val boundaryPoints = points.filter { abs(it.point.compositionBPercent - boundary.x) < .001 }.sortedBy { it.point.temperatureCelsius }.distinctBy { it.point.temperatureCelsius }
@@ -1116,10 +1206,22 @@ private fun finishComposedKernel(
         }
     }
 
+    fun curveXAtTemperature(curve: SeamCurve, temperature: Double): Double {
+        val span = curve.end.temperatureCelsius - curve.start.temperatureCelsius
+        val t = if (span == 0.0) 0.0 else ((temperature - curve.start.temperatureCelsius) / span).coerceIn(0.0, 1.0)
+        val inverse = 1 - t
+        return inverse * inverse * curve.start.compositionBPercent +
+            2 * inverse * t * curve.control.compositionBPercent +
+            t * t * curve.end.compositionBPercent
+    }
+
     var solution = HiddenSolution(solutionId, points, curves, invariants, emptyList())
     solution = solution.copy(expectedFields = deriveExpectedFields(solution, { label, edgeList ->
+        val seamCurve = seamCurves.firstOrNull { it.id in edgeList }
         when {
             "frame-top" in edgeList -> FieldClassification("composed-liquid", listOf(topLiquid))
+            seamCurve != null && label.compositionBPercent > curveXAtTemperature(seamCurve, label.temperatureCelsius) + .001 ->
+                FieldClassification("seam-${seamCurve.id.substringAfterLast(':')}", seamCurve.rightAssemblage)
             appendedCount == 0 || label.compositionBPercent < seamX - .001 -> {
                 val local = point(label.compositionBPercent / xScale, label.temperatureCelsius)
                 val field = baseRegions.find { pointInPolygon(local, it.first) }?.third ?: error("$solutionId cannot map a kernel field at ${local.compositionBPercent}, ${local.temperatureCelsius}.")
@@ -1154,7 +1256,16 @@ private fun finishComposedKernel(
             invariants = solution.invariants.map { it.copy(startRoleId = it.endRoleId, endRoleId = it.startRoleId) },
             expectedFields = solution.expectedFields.map { it.copy(witnessPoint = point(100 - it.witnessPoint.compositionBPercent, it.witnessPoint.temperatureCelsius)) },
         )
-        finalInventory = finalInventory.map { it.copy(fixedCompositionBPercent = it.fixedCompositionBPercent?.let { value -> 100 - value }) }
+        finalInventory = finalInventory.map { phase ->
+            phase.copy(
+                fixedCompositionBPercent = phase.fixedCompositionBPercent?.let { value -> 100 - value },
+                compositionRole = when (phase.compositionRole) {
+                    "a-terminal" -> "b-terminal"
+                    "b-terminal" -> "a-terminal"
+                    else -> phase.compositionRole
+                },
+            )
+        }
     }
     val title = "${if (difficulty == "hard") "Large" else "Composed"} rule-generated binary system"
     val prepared = preparePuzzle(seed, difficulty, title, solution, finalInventory)
@@ -1252,9 +1363,16 @@ private fun annotateRound(input: GeneratedRound): GeneratedRound {
         TopologyFeatureContract(topologyTypes.map { WeightedInvariantTarget(it, 1.0, 1, 1) }, TopologyFeatureRequirements(invariantCount = InvariantCount(invariantTypes.size, invariantTypes.size))), round.seed,
     )
     require(topology?.accepted != false) { "${round.solution.puzzleId} failed topology assembly: ${topology?.rejections?.joinToString { it.message }}" }
-    assertPhaseEquilibria(round.puzzle, round.solution); assertFeaturedFeatureVisibility(round)
-    val thermo = auditRoundThermodynamicRealizability(round.puzzle, round.solution)
-    require(thermo.valid) { "${round.solution.puzzleId} failed local Gibbs realizability: ${thermo.violations.joinToString { it.message }}" }
+    val physical = evaluatePhysicalDiagram(round.puzzle, round.solution)
+    require(physical.acceptedForRendering) {
+        "${round.solution.puzzleId} failed the physical diagram gate: ${
+            physical.layers.filter { it.status == PhysicalEvalStatus.Fail }
+                .flatMap { layer -> layer.findings.map { "${layer.id}: $it" } }
+                .joinToString()
+        }"
+    }
+    assertFeaturedFeatureVisibility(round)
+    val thermo = physical.localThermodynamicAudit
     val diagram = generatedGeometry(round.solution); val cells = extractFaces(diagram.points, diagram.geometry); val minimumArea = cells.minOf { kotlin.math.abs(polygonArea(it.polygon)) }
     require(minimumArea >= 35 && minimumArea.isFinite()) { "${round.solution.puzzleId} failed the minimum-field-area layout check." }
     val topCells = cells.filter { cell -> cell.boundary.any { it.geometryId == "frame-top" } }; require(topCells.size == 1) { "${round.solution.puzzleId} must have one connected field along the complete high-temperature edge." }

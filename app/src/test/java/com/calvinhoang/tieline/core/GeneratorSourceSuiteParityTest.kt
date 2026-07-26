@@ -150,7 +150,10 @@ class GeneratorSourceSuiteParityTest {
                 assertTrue(round.featureCounts!!.values.any { it == 0 })
                 assertFalse(round.puzzle.phases.any { Regex("\\bgas\\b", RegexOption.IGNORE_CASE).containsMatchIn("${it.id} ${it.name} ${it.symbol}") })
                 if (difficulty == "hard") {
-                    assertTrue(round.intermediatePhaseCount!! >= 3)
+                    val minimumIntermediateCount = if (
+                        featuredFeature in setOf("complete-solid-solution", "maximum-melting", "minimum-melting")
+                    ) 2 else 3
+                    assertTrue(round.intermediatePhaseCount!! >= minimumIntermediateCount)
                     assertTrue(round.intermediatePhaseCount!! <= 7)
                     assertTrue(round.puzzle.expectedFieldCount >= 12)
                 }

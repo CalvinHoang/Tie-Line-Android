@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.calvinhoang.tieline.core.ConstructionState
+import com.calvinhoang.tieline.core.CONSTRUCTION_VERSION
 import com.calvinhoang.tieline.core.Difficulty
 import com.calvinhoang.tieline.core.pauseTimer
 import com.calvinhoang.tieline.core.resumeTimer
@@ -111,7 +112,7 @@ class GamePersistence(context: Context) {
 
     suspend fun loadConstruction(puzzleId: String, difficulty: Difficulty = "normal", now: Long = System.currentTimeMillis()): ConstructionState? = runCatching {
         decode<ConstructionState>(store.data.first()[constructionKey(difficulty)])
-            ?.takeIf { it.version == 2 && it.puzzleId == puzzleId }
+            ?.takeIf { constructionCompatible(it, puzzleId) }
             ?.let { resumeTimer(it, now) }
     }.getOrNull()
 
@@ -127,6 +128,9 @@ class GamePersistence(context: Context) {
         runCatching { store.edit { it[seedKey(difficulty)] = seed.toString() } }
     }
 }
+
+fun constructionCompatible(state: ConstructionState, puzzleId: String): Boolean =
+    state.version == CONSTRUCTION_VERSION && state.puzzleId == puzzleId
 
 fun constructionHasProgress(state: ConstructionState): Boolean {
     if (state.solved || state.revealed || (state.metrics.scoredAttemptEnded && !state.metrics.continuingUnscored)) return false

@@ -41,7 +41,6 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -107,31 +106,6 @@ private fun NotesCard(modifier: Modifier = Modifier, content: @Composable Column
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), content = content)
-    }
-}
-
-/**
- * Translated `repeat(auto-fill, minmax(<minimumCellWidth>, 1fr))`: as many equal
- * columns as fit the panel, with every cell stretched to its track. A fixed cell
- * width instead leaves the trailing column short of the panel edge.
- */
-@Composable
-private fun <T> NotesGrid(
-    items: List<T>,
-    minimumCellWidth: Dp,
-    maximumColumns: Int,
-    cell: @Composable (T) -> Unit,
-) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = (maxWidth / minimumCellWidth).toInt().coerceIn(1, maximumColumns)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { item -> Box(Modifier.weight(1f)) { cell(item) } }
-                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                }
-            }
-        }
     }
 }
 
@@ -229,7 +203,7 @@ private fun RulesPanel() {
         LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item { OutlinedButton(onClick = { selected = null }) { Text("← All rules") } }
             item { ConceptDiagram(concept.diagram, Modifier.heightIn(max = 280.dp)) }
-            item { Text(concept.category, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
+            item { Text(ruleGroupTitle(concept.id), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium) }
             item { Text(concept.title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() }) }
             concept.reaction?.let { reaction ->
                 item {
@@ -246,52 +220,101 @@ private fun RulesPanel() {
         return
     }
 
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item {
-            NotesCard {
-                Text("Reference notes · pages 1–5", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
-                Text("Read, classify, then label", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
-                Text("Use equilibrium geometry first: identify the diagram family, locate the invariant reaction, and only then assign the phase assemblages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        items(FOUNDATION_RULES) { foundation ->
-            NotesCard {
-                Text(foundation.title, fontWeight = FontWeight.SemiBold)
-                Text(foundation.summary, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                foundation.points.forEach { Text("• $it", Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall) }
-            }
-        }
-        item { Text("Processing definitions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
-        items(PROCESSING_RULES) { (title, detail) ->
-            NotesCard {
-                Text(title, fontWeight = FontWeight.SemiBold)
-                Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        item {
-            Text("Invariant notation", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-            Spacer(Modifier.height(8.dp))
-            NotesCard {
-                Text("T temperature · X composition · L liquid · S solid or solid solution · primes/subscripts distinguish structures or compositions.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        RULE_CATEGORIES.forEach { category ->
-            item { Text(category, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
+    val conceptsById = remember { RULE_CONCEPTS.associateBy { it.id } }
+    val catalogue = remember { RULE_CATALOGUE_ORDER.mapNotNull(conceptsById::get) }
+    val noteNumbers = remember { REFERENCE_NOTE_DIAGRAM_IDS.withIndex().associate { (index, id) -> id to index + 1 } }
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val columns = (maxWidth / 132.dp).toInt().coerceIn(1, 4)
+        val catalogueRows = remember(columns) { catalogue.chunked(columns) }
+
+        LazyColumn(verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                NotesGrid(RULE_CONCEPTS.filter { it.category == category }, minimumCellWidth = 132.dp, maximumColumns = 4) { concept ->
-                    Card(
-                        Modifier.fillMaxWidth().height(152.dp).clickable { selected = concept },
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    ) {
-                        Column(Modifier.padding(9.dp)) {
-                            Box(Modifier.weight(1f)) { ConceptDiagram(concept.diagram) }
-                            Text(concept.title, style = MaterialTheme.typography.labelMedium, maxLines = 2)
-                        }
-                    }
+                NotesCard {
+                    Text("Reference notes · pages 1–12", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                    Text("Read, classify, then label", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
+                    Text("Use equilibrium geometry first: identify the diagram family, locate the invariant reaction, and only then assign the phase assemblages.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
+            item {
+                Text(
+                    "Binary diagram catalogue",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(top = 6.dp).semantics { heading() },
+                )
+                Text(
+                    "The 28 diagrams follow reference-note pages 6–12 in order.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            items(catalogueRows, key = { row -> row.first().id }) { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { concept ->
+                        Card(
+                            Modifier.weight(1f).height(244.dp).clickable { selected = concept },
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        ) {
+                            Column(Modifier.padding(9.dp)) {
+                                ConceptDiagram(concept.diagram)
+                                Text(
+                                    "${noteNumbers.getValue(concept.id)}. ${concept.title}",
+                                    modifier = Modifier.padding(top = 4.dp),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 6,
+                                )
+                            }
+                        }
+                    }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            item {
+                Text(
+                    "How to read binary diagrams",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(top = 6.dp).semantics { heading() },
+                )
+            }
+            item {
+                NotesCard {
+                    Text("Axes and notation", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "T temperature · X composition · L liquid · S solid or solid solution · primes/subscripts distinguish structures or compositions. T-P state diagrams use pressure P on the horizontal axis.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            items(BINARY_FOUNDATION_RULES) { foundation ->
+                NotesCard {
+                    Text(foundation.title, fontWeight = FontWeight.SemiBold)
+                    Text(foundation.summary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    foundation.points.forEach { Text("• $it", Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            item {
+                Text(
+                    "Ternary diagram foundations",
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.padding(top = 6.dp).semantics { heading() },
+                )
+            }
+            items(TERNARY_FOUNDATION_RULES) { foundation ->
+                NotesCard {
+                    Text(foundation.title, fontWeight = FontWeight.SemiBold)
+                    Text(foundation.summary, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    foundation.points.forEach { Text("• $it", Modifier.padding(top = 5.dp), style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+            item { Text("Processing definitions", style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() }) }
+            items(PROCESSING_RULES) { (title, detail) ->
+                NotesCard {
+                    Text(title, fontWeight = FontWeight.SemiBold)
+                    Text(detail, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            item { Spacer(Modifier.height(18.dp)) }
         }
-        item { Spacer(Modifier.height(18.dp)) }
     }
 }

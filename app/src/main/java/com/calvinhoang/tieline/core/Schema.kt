@@ -17,6 +17,8 @@ typealias ToolId = String
 typealias SubmitStatus = String
 typealias ViolationCategory = String
 
+const val CONSTRUCTION_VERSION = 3
+
 data class InvariantIncidence(val above: List<List<PhaseId>>, val below: List<List<PhaseId>>)
 
 data class LogicalPoint(val compositionBPercent: Double, val temperatureCelsius: Double) : Serializable
@@ -228,7 +230,7 @@ data class PuzzleMetrics(
 ) : Serializable
 
 data class ConstructionState(
-    val version: Int = 2,
+    val version: Int = CONSTRUCTION_VERSION,
     val puzzleId: String,
     val points: List<PlayerPoint>,
     val geometry: List<PlayerGeometry>,

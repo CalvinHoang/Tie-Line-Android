@@ -60,6 +60,7 @@ import com.calvinhoang.tieline.core.pointInPolygon
 import com.calvinhoang.tieline.core.sameLogicalPoint
 import com.calvinhoang.tieline.core.svgToLogical
 import com.calvinhoang.tieline.core.zoomViewportAt
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -93,6 +94,12 @@ private val LightCurveColor = Color(0xFF2B2318)
 private val DarkAxisColor = Color(0xFFAEB5BB)
 private val LightAxisColor = Color(0xFF4C4131)
 private val StabilityGuideColor = Color(0xFF929AA0)
+
+// The web plate is normally viewed much wider than a phone. Preserve its
+// proportional sizing where it remains legible, but do not let responsive
+// fitting turn essential board text into sub-pixel decoration.
+private const val MinimumFieldLabelSp = 8f
+private const val MinimumAxisFurnitureSp = 11f
 
 /**
  * `.field-target` fills. The source resolves these through the CSS cascade: the
@@ -138,6 +145,37 @@ private val TextureHatches = mapOf(
 private val SpinodalHatch = Hatch(55f, 8f, Color(0xFF929AA0).copy(alpha = .336f), 1.2f)
 
 private data class LabelDraw(val fill: TextLayoutResult, val halo: TextLayoutResult?, val anchor: SvgPoint)
+
+internal data class BoardCompositionSite(
+    val compositionBPercent: Double,
+    val phaseIds: List<String>,
+    val label: String?,
+)
+
+/**
+ * Builds the axis sites the board can actually render. Composed rounds can
+ * retain a fixed composition on an intermediate solid solution after the
+ * source generator has omitted its [IntermediateCompositionDefinition].
+ * Recover that display-only site without mutating the puzzle or its solution.
+ */
+internal fun boardCompositionSites(puzzle: PuzzleDefinition): List<BoardCompositionSite> {
+    val sites = puzzle.intermediateCompositions.mapTo(mutableListOf()) { site ->
+        BoardCompositionSite(site.compositionBPercent, site.phaseIds, site.label)
+    }
+    val representedPhases = sites.flatMapTo(mutableSetOf()) { it.phaseIds }
+    puzzle.phases.forEach { phase ->
+        val composition = phase.fixedCompositionBPercent ?: return@forEach
+        if (!representedPhases.add(phase.id)) return@forEach
+        val matchingIndex = sites.indexOfFirst { abs(it.compositionBPercent - composition) < 1e-6 }
+        if (matchingIndex >= 0) {
+            val matching = sites[matchingIndex]
+            sites[matchingIndex] = matching.copy(phaseIds = matching.phaseIds + phase.id)
+        } else {
+            sites += BoardCompositionSite(composition, listOf(phase.id), null)
+        }
+    }
+    return sites.sortedWith(compareBy<BoardCompositionSite> { it.compositionBPercent }.thenBy { it.phaseIds.firstOrNull() })
+}
 
 private data class BoardTransform(
     val size: Size,
@@ -252,7 +290,18 @@ fun PhaseDiagram(
         // Text measurement is hoisted out of the draw scope: layouts depend on the
         // labels, the theme and the board size, never on the viewport, so they survive
         // every gesture frame and are rebuilt only when a field's labels change.
-        val labelDraws = remember(state.cells, labels, phasePalette, plusColor, ink, boardSurface, svgToPx, text) {
+        val labelDraws = remember(
+            state.cells,
+            labels,
+            phasePalette,
+            plusColor,
+            ink,
+            boardSurface,
+            svgToPx,
+            density.density,
+            density.fontScale,
+            text,
+        ) {
             state.cells.filter { it.phaseOrder.isNotEmpty() }.map { cell ->
                 val key = "${cell.id}:${cell.phaseOrder.size}"
                 val cached = placementCache[key]
@@ -263,7 +312,9 @@ fun PhaseDiagram(
                 }
                 val entries = cell.phaseOrder.mapNotNull { id -> labels[id]?.let { label -> label.symbol to label.colorPhaseId } }
                 val separator = if (placement.orientation == "vertical") "\n+\n" else " + "
-                val fontSize = with(density) { (28f * placement.scale.toFloat() * svgToPx).toSp() }
+                val minimumScale = with(density) { MinimumFieldLabelSp.sp.toPx() } / (28f * svgToPx)
+                val effectiveScale = maxOf(placement.scale.toFloat(), minimumScale)
+                val fontSize = with(density) { (28f * effectiveScale * svgToPx).toSp() }
                 val value = buildAnnotatedString {
                     entries.forEachIndexed { index, (symbol, colorPhaseId) ->
                         if (index > 0) withStyle(SpanStyle(color = plusColor)) { append(separator) }
@@ -273,7 +324,7 @@ fun PhaseDiagram(
                 // paint-order: stroke — the same glyphs are stroked in the plate colour
                 // first so a label stays readable where curves run under it.
                 val plain = entries.joinToString(separator) { it.first }
-                val haloWidth = 8f * placement.scale.toFloat() * svgToPx
+                val haloWidth = 8f * effectiveScale * svgToPx
                 LabelDraw(
                     text.measure(value, TextStyle(accent, fontSize, fontFamily = TieLineSerif)),
                     if (haloWidth < 0.5f) null else text.measure(
@@ -290,23 +341,43 @@ fun PhaseDiagram(
             }
         }
 
-        val axisDraws = remember(puzzle, axisColor, phasePalette, bodyFont, svgToPx, text) {
+        // The source occasionally leaves a fixed-composition phase dangling
+        // without an intermediate-composition entry. Keep this recovery local
+        // to the board so generation fingerprints and validation stay intact.
+        val compositionSites = remember(puzzle) { boardCompositionSites(puzzle) }
+
+        val axisDraws = remember(
+            puzzle,
+            compositionSites,
+            axisColor,
+            phasePalette,
+            bodyFont,
+            svgToPx,
+            density.density,
+            density.fontScale,
+            text,
+        ) {
             // .axis-label inherits the root face; the composition glyphs are STIX in
             // both themes, like the field labels.
+            fun legibleAxisSize(svgUnits: Float) = with(density) {
+                maxOf(svgUnits * svgToPx, MinimumAxisFurnitureSp.sp.toPx()).toSp()
+            }
             val axisStyle = TextStyle(
                 axisColor,
-                with(density) { (26f * svgToPx).toSp() },
+                legibleAxisSize(26f),
                 fontWeight = if (darkTheme) FontWeight.SemiBold else FontWeight.Medium,
                 fontFamily = bodyFont,
             )
-            val compositionStyle = TextStyle(axisColor, with(density) { (17f * svgToPx).toSp() }, fontFamily = TieLineSerif)
-            val symbolStyle = { color: Color -> TextStyle(color, with(density) { (19f * svgToPx).toSp() }, fontFamily = TieLineSerif) }
+            val compositionStyle = TextStyle(axisColor, legibleAxisSize(17f), fontFamily = TieLineSerif)
+            val symbolStyle = { color: Color -> TextStyle(color, legibleAxisSize(19f), fontFamily = TieLineSerif) }
             buildList {
                 add(LabelDraw(text.measure(puzzle.endMemberLabels.left, axisStyle), null, SvgPoint(FRAME.left, FRAME.bottom + 26)))
                 add(LabelDraw(text.measure(puzzle.endMemberLabels.right, axisStyle), null, SvgPoint(FRAME.right, FRAME.bottom + 26)))
-                puzzle.intermediateCompositions.forEach { site ->
+                compositionSites.forEach { site ->
                     val x = logicalToSvg(LogicalPoint(site.compositionBPercent, 0.0)).x
-                    add(LabelDraw(text.measure(site.label, compositionStyle), null, SvgPoint(x, FRAME.bottom + 26)))
+                    site.label?.let { label ->
+                        add(LabelDraw(text.measure(label, compositionStyle), null, SvgPoint(x, FRAME.bottom + 26)))
+                    }
                     site.phaseIds.forEachIndexed { index, phaseId ->
                         val phase = phaseById[phaseId] ?: return@forEachIndexed
                         add(
@@ -323,10 +394,14 @@ fun PhaseDiagram(
 
         // .composition-phase-link ticks, and the tap targets for the phase symbols
         // hanging beneath them.
-        val compositionSites = remember(puzzle.intermediateCompositions, phaseById) {
-            puzzle.intermediateCompositions.map { site ->
+        val interactiveCompositionSites = remember(compositionSites, phaseById) {
+            compositionSites.map { site ->
                 val x = logicalToSvg(LogicalPoint(site.compositionBPercent, 0.0)).x
-                Triple(x, site.phaseIds.filter { phaseById.containsKey(it) }, site.label)
+                val phaseIds = site.phaseIds.filter { phaseById.containsKey(it) }
+                val accessibilityLabel = site.label
+                    ?: phaseIds.firstNotNullOfOrNull { phaseById[it]?.name }
+                    ?: "${site.compositionBPercent.roundToInt()}% B"
+                Triple(x, phaseIds, accessibilityLabel)
             }
         }
 
@@ -362,7 +437,7 @@ fun PhaseDiagram(
                 currentTapHandler(cell.id)
                 true
             }
-        } + compositionSites.flatMap { (_, phaseIds, label) ->
+        } + interactiveCompositionSites.flatMap { (_, phaseIds, label) ->
             phaseIds.map { phaseId ->
                 CustomAccessibilityAction("Select ${phaseById[phaseId]?.name ?: phaseId} phase for $label") {
                     currentPhaseHandler(phaseId)
@@ -390,12 +465,12 @@ fun PhaseDiagram(
                     )
                 }
             }
-            .pointerInput(puzzle.id, compositionSites) {
+            .pointerInput(puzzle.id, interactiveCompositionSites) {
                 detectTapGestures { tap ->
                     val current = currentState
                     val board = BoardTransform(Size(size.width.toFloat(), size.height.toFloat()), current.viewport)
                     val touchSlop = 20f * svgToPx * current.viewport.scale.toFloat()
-                    val symbol = compositionSites.firstNotNullOfOrNull { (x, phaseIds, _) ->
+                    val symbol = interactiveCompositionSites.firstNotNullOfOrNull { (x, phaseIds, _) ->
                         phaseIds.withIndex().firstOrNull { (index, _) ->
                             (board.screen(SvgPoint(x, FRAME.bottom + 62 + index * 24)) - tap).getDistance() <= touchSlop
                         }?.value
@@ -499,7 +574,7 @@ fun PhaseDiagram(
 
             state.points.forEach { drawCircle(paper, 4.2f, board.screen(it.point)); drawCircle(ink, 3.0f, board.screen(it.point), style = Stroke(1.5f)) }
 
-            compositionSites.forEach { (x, _, _) ->
+            interactiveCompositionSites.forEach { (x, _, _) ->
                 drawLine(
                     hairline,
                     board.screen(SvgPoint(x, FRAME.bottom + 32)),
