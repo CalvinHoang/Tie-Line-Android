@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.calvinhoang.tieline.core.REACTION_RULES
+import java.util.concurrent.ConcurrentHashMap
 
 data class RuleConcept(
     val id: String,
@@ -1497,31 +1499,15 @@ internal fun conceptDiagramHatchContainmentIssues(kind: String): List<String> {
 
 internal val CONCEPT_DIAGRAM_KINDS: Set<String> = CONCEPT_DIAGRAMS.keys
 
-/**
- * Forces the immutable rules catalogue to initialise on a background dispatcher.
- * The first Rules tap should only compose visible cards, not pay for construction
- * of every reference geometry and validation index in this file.
- */
-internal fun warmRuleCatalogue(): Int =
-    RULE_CATALOGUE_ORDER.size + CONCEPT_DIAGRAM_KINDS.size
-
 private val PRESSURE_TEMPERATURE_DIAGRAMS = setOf("boiling", "sublimation", "triple")
 private val CONCEPT_PATH_TOKEN_PATTERN = Regex("[MLHVQZ]|-?\\d*\\.?\\d+")
 
 /**
- * Builds a [Path] from the absolute-command subset of SVG path data the
- * schematics use (M, L, H, V, Q, Z), mapping cached viewbox tokens to canvas
- * pixels. Tokenising is intentionally separate because Canvas can redraw many
- * times while a card scrolls.
+ * Builds a [Path] in viewbox coordinates from the absolute-command subset of SVG
+ * path data the schematics use (M, L, H, V, Q, Z).
  */
-private fun conceptPathTokens(d: String): List<String> =
-    CONCEPT_PATH_TOKEN_PATTERN.findAll(d).map { it.value }.toList()
-
-private fun conceptPath(
-    tokens: List<String>,
-    mapX: (Float) -> Float,
-    mapY: (Float) -> Float,
-): Path {
+private fun conceptPath(d: String): Path {
+    val tokens = CONCEPT_PATH_TOKEN_PATTERN.findAll(d).map { it.value }.toList()
     val path = Path()
     var index = 0
     var command = ""
@@ -1545,21 +1531,84 @@ private fun conceptPath(
         when (command) {
             "M" -> {
                 x = next(); y = next(); startX = x; startY = y
-                path.moveTo(mapX(x), mapY(y))
+                path.moveTo(x, y)
                 // A repeated coordinate pair after M is an implicit lineto.
                 command = "L"
             }
-            "L" -> { x = next(); y = next(); path.lineTo(mapX(x), mapY(y)) }
-            "H" -> { x = next(); path.lineTo(mapX(x), mapY(y)) }
-            "V" -> { y = next(); path.lineTo(mapX(x), mapY(y)) }
+            "L" -> { x = next(); y = next(); path.lineTo(x, y) }
+            "H" -> { x = next(); path.lineTo(x, y) }
+            "V" -> { y = next(); path.lineTo(x, y) }
             "Q" -> {
                 val cx = next(); val cy = next(); x = next(); y = next()
-                path.quadraticBezierTo(mapX(cx), mapY(cy), mapX(x), mapY(y))
+                path.quadraticBezierTo(cx, cy, x, y)
             }
             else -> index++
         }
     }
     return path
+}
+
+/** One schematic's marks with its strokes already parsed into viewbox-space paths. */
+private class ConceptGeometry(
+    val frame: Path,
+    val strokes: List<Pair<MarkPath, Path>>,
+    val circles: List<MarkCircle>,
+    val labels: List<MarkText>,
+)
+
+private val CONCEPT_GEOMETRY = ConcurrentHashMap<String, ConceptGeometry>()
+
+private fun conceptGeometry(kind: String): ConceptGeometry =
+    CONCEPT_GEOMETRY.computeIfAbsent(kind) { key ->
+        val marks = CONCEPT_DIAGRAMS[key].orEmpty()
+        ConceptGeometry(
+            frame = conceptPath(CONCEPT_FRAME),
+            strokes = marks.filterIsInstance<MarkPath>().map { it to conceptPath(it.d) },
+            circles = marks.filterIsInstance<MarkCircle>(),
+            labels = marks.filterIsInstance<MarkText>() +
+                if (key in PRESSURE_TEMPERATURE_DIAGRAMS) {
+                    listOf(MarkText(8f, 16f, "T", small = true), MarkText(141f, 106f, "P", small = true))
+                } else {
+                    listOf(MarkText(12f, 106f, "A", small = true), MarkText(141f, 106f, "B", small = true))
+                },
+        )
+    }
+
+/**
+ * Holds the pixel-space copy of one schematic's strokes. Scaling is redone only
+ * when the canvas changes size, so a card that is merely scrolling redraws paths
+ * it already has rather than rebuilding them every frame.
+ */
+private class ScaledConcept {
+    private var size = Size.Zero
+    private var frame = Path()
+    private var strokes: List<Pair<MarkPath, Path>> = emptyList()
+
+    fun frame(geometry: ConceptGeometry, target: Size): Path = rescale(geometry, target).frame
+    fun strokes(geometry: ConceptGeometry, target: Size): List<Pair<MarkPath, Path>> =
+        rescale(geometry, target).strokes
+
+    private fun rescale(geometry: ConceptGeometry, target: Size): ScaledConcept {
+        if (target == size) return this
+        val matrix = Matrix().apply {
+            scale(target.width / CONCEPT_VIEWBOX.width, target.height / CONCEPT_VIEWBOX.height)
+        }
+        fun scaled(source: Path) = Path().apply { addPath(source); transform(matrix) }
+        size = target
+        frame = scaled(geometry.frame)
+        strokes = geometry.strokes.map { (mark, path) -> mark to scaled(path) }
+        return this
+    }
+}
+
+/**
+ * Forces the immutable rules catalogue and every schematic's stroke geometry to
+ * build on a background dispatcher. The first Rules tap, and every row that later
+ * scrolls into view, should only compose cards rather than parse path data.
+ */
+internal fun warmRuleCatalogue(): Int {
+    CONCEPT_DIAGRAM_KINDS.forEach(::conceptGeometry)
+    return RULE_CATALOGUE_ORDER.size + CONCEPT_GEOMETRY.size
 }
 
 @Composable
@@ -1570,20 +1619,8 @@ fun ConceptDiagram(kind: String, modifier: Modifier = Modifier) {
     val darkTheme = plate.luminance() < 0.5f
     val skeleton = if (darkTheme) Color(0xFFCDD3D6) else Color(0xFF2B2318)
     val axes = if (darkTheme) Color(0xFF626B72) else Color(0xFF6E5F45)
-    val marks = CONCEPT_DIAGRAMS[kind].orEmpty()
-    val frameTokens = remember { conceptPathTokens(CONCEPT_FRAME) }
-    val paths = remember(kind) {
-        marks.filterIsInstance<MarkPath>().map { mark -> mark to conceptPathTokens(mark.d) }
-    }
-    val circles = remember(kind) { marks.filterIsInstance<MarkCircle>() }
-    val labels = remember(kind) {
-        marks.filterIsInstance<MarkText>() +
-            if (kind in PRESSURE_TEMPERATURE_DIAGRAMS) {
-                listOf(MarkText(8f, 16f, "T", small = true), MarkText(141f, 106f, "P", small = true))
-            } else {
-                listOf(MarkText(12f, 106f, "A", small = true), MarkText(141f, 106f, "B", small = true))
-            }
-    }
+    val geometry = remember(kind) { conceptGeometry(kind) }
+    val scaled = remember(kind) { ScaledConcept() }
     val measurer = rememberTextMeasurer(cacheSize = 16)
     val density = LocalDensity.current
 
@@ -1603,10 +1640,9 @@ fun ConceptDiagram(kind: String, modifier: Modifier = Modifier) {
             pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(5f * unit, 5f * unit)) else null,
         )
 
-        drawPath(conceptPath(frameTokens, ::mapX, ::mapY), axes, style = stroke(1.3f))
+        drawPath(scaled.frame(geometry, size), axes, style = stroke(1.3f))
 
-        paths.forEach { (mark, tokens) ->
-            val path = conceptPath(tokens, ::mapX, ::mapY)
+        scaled.strokes(geometry, size).forEach { (mark, path) ->
             when (mark.style) {
                 MarkStyle.Ink -> drawPath(path, skeleton, style = stroke(2f))
                 MarkStyle.Axes -> drawPath(path, axes, style = stroke(1.3f))
@@ -1616,7 +1652,7 @@ fun ConceptDiagram(kind: String, modifier: Modifier = Modifier) {
             }
         }
 
-        circles.forEach { mark ->
+        geometry.circles.forEach { mark ->
             val centre = Offset(mapX(mark.x), mapY(mark.y))
             drawCircle(if (mark.filled) accent else plate, mark.radius * unit, centre)
             drawCircle(accent, mark.radius * unit, centre, style = stroke(2f))
@@ -1645,6 +1681,6 @@ fun ConceptDiagram(kind: String, modifier: Modifier = Modifier) {
             drawText(layout, topLeft = topLeft)
         }
 
-        labels.forEach(::label)
+        geometry.labels.forEach(::label)
     }
 }
