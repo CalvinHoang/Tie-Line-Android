@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  A eutectic drawn as fields rather than as boundaries.
+
+  The paper background is the liquid; the rust mass below the liquidus is the
+  two-phase L+alpha and L+beta region; the deeper field below the eutectic
+  isotherm is alpha+beta. The isotherm is knocked out of the mass in paper, so
+  the tie line is negative space rather than one more stroke.
+
+  Everything bleeds off the canvas by design - the only marks inside the 66dp
+  safe zone are the eutectic notch and the knocked-out tie line, which is why
+  it holds together at 24dp.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- L+alpha and L+beta, cut by the liquidus falling to the eutectic -->
+    <path
+        android:pathData="M0,26 C18,40 38,50 54,58 C70,50 90,40 108,26 L108,62 L0,62 Z"
+        android:fillColor="#9D3C25" />
+    <!-- alpha+beta, below the isotherm -->
+    <path
+        android:pathData="M0,62 L108,62 L108,108 L0,108 Z"
+        android:fillColor="#7C2C18" />
+    <!-- the eutectic isotherm: the tie line, knocked out -->
+    <path
+        android:pathData="M24,62 L84,62"
+        android:strokeColor="#EBE3CE"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+</vector>

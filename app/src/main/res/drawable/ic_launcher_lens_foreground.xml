@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- An isomorphous lens - liquidus over solidus - with the tie line that gives
+     the app its name stretched between the two boundaries. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M28,74 C46,60 62,48 80,38 C64,58 46,68 28,74 Z"
+        android:fillColor="#56D4D2"
+        android:fillAlpha="0.22"
+        android:strokeColor="#56D4D2"
+        android:strokeWidth="5"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M38,56 L72,56"
+        android:strokeColor="#F2F4F5"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M33.5,56 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0z"
+        android:fillColor="#F2F4F5" />
+    <path
+        android:pathData="M67.5,56 a4.5,4.5 0 1,0 9,0 a4.5,4.5 0 1,0 -9,0z"
+        android:fillColor="#F2F4F5" />
+</vector>

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Launcher icon selection. Four concepts live in res/mipmap-anydpi-v26; point
+  these aliases at whichever one should ship:
+
+    ic_launcher_eutectic  two liquidus branches falling to a eutectic, tie line
+    ic_launcher_lens      isomorphous lens on the dark board
+    ic_launcher_lever     the lever rule as a bare mark on the rust field
+    ic_launcher_plate     the framed mid-century figure with a solvus dome
+-->
+<resources>
+    <item name="ic_launcher" type="mipmap">@mipmap/ic_launcher_eutectic</item>
+    <item name="ic_launcher_round" type="mipmap">@mipmap/ic_launcher_eutectic</item>
+</resources>

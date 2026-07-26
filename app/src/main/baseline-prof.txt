@@ -1,0 +1,38 @@
+# Baseline profile: AOT-compile the UI stack ahead of first use.
+#
+# Without this, the first press of every menu and rules control pays class
+# loading and JIT on the UI thread: measured on an API 35 emulator, the first
+# Settings press cost a 306ms frame, first Rules 98ms, first Start 147ms, while
+# every repeat press of the same control stayed under 26ms.
+#
+# The rules are deliberately whole-package rather than a captured method list.
+# The APK is one small module plus Compose, so compiling all of it costs little
+# install time, and a coarse profile cannot go stale against UI edits the way a
+# captured one does. Replace this with a macrobenchmark-generated profile if the
+# app ever grows enough for AOT footprint to matter.
+# Class rules first: these get the types verified and preloaded, which is a
+# separate cost from compiling their method bodies below.
+Lcom/calvinhoang/tieline/**;
+Landroidx/compose/**;
+Landroidx/activity/**;
+Landroidx/lifecycle/**;
+Landroidx/core/**;
+Landroidx/customview/**;
+Landroidx/emoji2/**;
+Landroidx/savedstate/**;
+Landroidx/datastore/**;
+Landroidx/profileinstaller/**;
+Lkotlin/**;
+Lkotlinx/**;
+HSPLcom/calvinhoang/tieline/**->**(**)**
+HSPLandroidx/compose/**->**(**)**
+HSPLandroidx/activity/**->**(**)**
+HSPLandroidx/lifecycle/**->**(**)**
+HSPLandroidx/core/**->**(**)**
+HSPLandroidx/customview/**->**(**)**
+HSPLandroidx/emoji2/**->**(**)**
+HSPLandroidx/savedstate/**->**(**)**
+HSPLandroidx/datastore/**->**(**)**
+HSPLandroidx/profileinstaller/**->**(**)**
+HSPLkotlin/**->**(**)**
+HSPLkotlinx/**->**(**)**
