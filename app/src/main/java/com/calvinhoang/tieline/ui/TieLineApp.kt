@@ -63,8 +63,10 @@ import com.calvinhoang.tieline.core.activeMilliseconds
 import com.calvinhoang.tieline.core.formatElapsed
 import com.calvinhoang.tieline.core.maximumViewportScale
 import com.calvinhoang.tieline.game.GameViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 
 private data class DifficultyInfo(val id: Difficulty, val label: String, val detail: String)
 private val DIFFICULTIES = listOf(
@@ -78,12 +80,21 @@ fun TieLineApp(game: GameViewModel = viewModel()) {
     val ui = game.state
     val settings = ui.profile.settings
     TieLineTheme(theme = settings.theme, reducedMotion = settings.reducedMotion) {
+        LaunchedEffect(Unit) {
+            // Rules.kt contains the immutable geometry for the full reference
+            // catalogue. Initialise it off the UI thread once the first Home
+            // frame has had a chance to draw, rather than on the first Rules tap.
+            delay(250)
+            withContext(Dispatchers.Default) {
+                check(warmRuleCatalogue() > 0)
+            }
+        }
         LifecycleTimerEffect(game)
         // .game-shell paints --paper; the board plate inside it paints --surface.
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             when {
-                ui.round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 ui.atHome -> HomeScreen(game)
+                ui.round == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 else -> GameScreen(game)
             }
 

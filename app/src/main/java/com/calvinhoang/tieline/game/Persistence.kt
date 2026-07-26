@@ -52,6 +52,11 @@ data class PlayerProfile(
 
 fun defaultProfile() = PlayerProfile()
 
+data class HomePersistenceState(
+    val profile: PlayerProfile,
+    val resumableDifficulties: Set<Difficulty>,
+)
+
 data class DifficultyStatistics(
     val solved: Int,
     val noErrorRate: Int,
@@ -92,11 +97,31 @@ class GamePersistence(context: Context) {
     private fun constructionKey(difficulty: Difficulty) = stringPreferencesKey("construction:$difficulty")
     private fun seedKey(difficulty: Difficulty) = stringPreferencesKey("seed:$difficulty")
 
-    suspend fun loadProfile(): PlayerProfile {
-        val stored = runCatching { decode<PlayerProfile>(store.data.first()[profileKey]) }.getOrNull()
-        if (stored == null || stored.version != 1) return defaultProfile()
-        return stored.copy(lastDifficulty = if (stored.lastDifficulty == "advanced") "hard" else stored.lastDifficulty)
+    /**
+     * Reads the home-screen persistence state from one DataStore snapshot.
+     * Startup previously collected the same flow once for the profile and
+     * another three times for resume flags.
+     */
+    suspend fun loadHomeState(difficulties: Collection<Difficulty>): HomePersistenceState {
+        val preferences = runCatching { store.data.first() }.getOrNull()
+        val stored = runCatching { decode<PlayerProfile>(preferences?.get(profileKey)) }.getOrNull()
+        val profile = if (stored == null || stored.version != 1) {
+            defaultProfile()
+        } else {
+            stored.copy(lastDifficulty = if (stored.lastDifficulty == "advanced") "hard" else stored.lastDifficulty)
+        }
+        val resumable = if (preferences == null) {
+            emptySet()
+        } else {
+            difficulties.filterTo(mutableSetOf()) { difficulty ->
+                decode<ConstructionState>(preferences[constructionKey(difficulty)])
+                    ?.let(::constructionHasProgress) == true
+            }
+        }
+        return HomePersistenceState(profile, resumable)
     }
+
+    suspend fun loadProfile(): PlayerProfile = loadHomeState(emptyList()).profile
 
     suspend fun saveProfile(profile: PlayerProfile) {
         runCatching { store.edit { it[profileKey] = encode(profile.copy(history = profile.history.takeLast(200))) } }

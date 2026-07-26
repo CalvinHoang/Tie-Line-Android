@@ -1,7 +1,10 @@
 package com.calvinhoang.tieline.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -43,8 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.calvinhoang.tieline.core.Difficulty
 import com.calvinhoang.tieline.core.formatElapsed
 import com.calvinhoang.tieline.game.GameSettings
@@ -61,12 +63,30 @@ fun GamePanel(
     onSettingsChange: (GameSettings) -> Unit,
     onClose: () -> Unit,
 ) {
-    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    BackHandler(onBack = onClose)
+    val scrimInteraction = remember { MutableInteractionSource() }
+    val panelInteraction = remember { MutableInteractionSource() }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.scrim.copy(alpha = .58f))
+            .clickable(
+                interactionSource = scrimInteraction,
+                indication = null,
+                onClick = onClose,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
         Surface(
             Modifier
                 .fillMaxWidth(.94f)
                 .fillMaxHeight(.9f)
-                .widthIn(max = 760.dp),
+                .widthIn(max = 760.dp)
+                .clickable(
+                    interactionSource = panelInteraction,
+                    indication = null,
+                    onClick = {},
+                ),
             shape = MaterialTheme.shapes.extraLarge,
             // The source panel sits on --surface and its cards on the darker
             // --paper; surfaceVariant/surface are the translated tokens.

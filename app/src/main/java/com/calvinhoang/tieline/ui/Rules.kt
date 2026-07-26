@@ -1496,6 +1496,15 @@ internal fun conceptDiagramHatchContainmentIssues(kind: String): List<String> {
 }
 
 internal val CONCEPT_DIAGRAM_KINDS: Set<String> = CONCEPT_DIAGRAMS.keys
+
+/**
+ * Forces the immutable rules catalogue to initialise on a background dispatcher.
+ * The first Rules tap should only compose visible cards, not pay for construction
+ * of every reference geometry and validation index in this file.
+ */
+internal fun warmRuleCatalogue(): Int =
+    RULE_CATALOGUE_ORDER.size + CONCEPT_DIAGRAM_KINDS.size
+
 private val PRESSURE_TEMPERATURE_DIAGRAMS = setOf("boiling", "sublimation", "triple")
 private val CONCEPT_PATH_TOKEN_PATTERN = Regex("[MLHVQZ]|-?\\d*\\.?\\d+")
 
