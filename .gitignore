@@ -9,6 +9,9 @@ build/
 # Kotlin compiler session and error logs.
 .kotlin/
 
+# Agent scratch worktrees created while auditing the generator.
+.claude/
+
 # Scratch space: emulator screenshots, uiautomator dumps and reference images
 # used while building the diagram catalogue. Working material, not sources, and
 # some of it is not ours to redistribute - keep it out of a public repository.
