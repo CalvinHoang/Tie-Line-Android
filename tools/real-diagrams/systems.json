@@ -1,0 +1,55 @@
+{
+ "databases": {
+  "nims-pbsn": {
+   "file": "pycalphad:pbsn.tdb",
+   "citation": "T.L. Ngai and Y.A. Chang, CALPHAD 5 (1981) 267-276; TDB file by T. Abe, K. Hashimoto and Y. Sawada, NIMS CPDDB (2011)",
+   "licence": "Assessment parameters are published science. The TDB file (Copyright NIMS 2011) is read from the pycalphad test suite and is not redistributed; boards contain only computed boundaries.",
+   "url": "https://github.com/pycalphad/pycalphad/blob/develop/pycalphad/tests/databases/pbsn.tdb"
+  },
+  "cost507": {
+   "file": "pycalphad:COST507.tdb",
+   "citation": "I. Ansara, A.T. Dinsdale and M.H. Rand (eds.), COST 507: Thermochemical database for light metal alloys, Vol. 2, European Commission EUR 18499 (1998)",
+   "licence": "Published by the European Commission as the open COST 507 light alloy database. The TDB file is read from the pycalphad test suite and is not redistributed; boards contain only computed boundaries.",
+   "url": "https://github.com/pycalphad/pycalphad/blob/develop/pycalphad/tests/databases/COST507.tdb"
+  },
+  "cumg": {
+   "file": "pycalphad:cumg.tdb",
+   "citation": "C.A. Coughanowr, I. Ansara, R. Luoma, M. Hamalainen and H.L. Lukas, Z. Metallkd. 82 (1991) 574-581",
+   "licence": "Assessment parameters are published science. The TDB file is read from the pycalphad test suite and is not redistributed; boards contain only computed boundaries.",
+   "url": "https://github.com/pycalphad/pycalphad/blob/develop/pycalphad/tests/databases/cumg.tdb"
+  },
+  "nist-solder": {
+   "file": "NIST-solder.tdb",
+   "citation": "U.R. Kattner et al., NIST Solder Systems Database (Thermo-Calc format), National Institute of Standards and Technology",
+   "licence": "Work of the US Government (NIST), not subject to copyright in the United States.",
+   "url": "https://www.metallurgy.nist.gov/phase/solder/NIST-solder.tdb"
+  }
+ },
+ "systems": [
+  {"id": "pb-sn", "title": "Lead–tin", "components": ["PB", "SN"], "database": "nims-pbsn", "temperatureRange": [0, 360], "featured": true, "note": "Classic solder eutectic. Low-temperature grey tin is outside the diagram.", "reference": {"invariants": [["eutectic", 183.0]], "source": "Eutectic 183 °C at 61.9 wt% Sn (ASM Handbook Vol. 3; NIST solder database gives 182.2 °C)"}},
+  {"id": "cu-ni", "title": "Copper–nickel", "components": ["CU", "NI"], "database": "cost507", "temperatureRange": [900, 1550], "featured": true, "phases": {"FCC_A1": {"id": "alpha", "symbol": "α", "name": "Cu–Ni solid solution (fcc)"}}, "note": "Complete solid solubility. The low-temperature miscibility gap sits below this window.", "reference": {"invariants": [], "source": "Isomorphous; Cu melts at 1084.6 °C, Ni at 1455 °C"}},
+  {"id": "al-si", "title": "Aluminium–silicon", "components": ["AL", "SI"], "database": "cost507", "temperatureRange": [300, 1500], "featured": true, "phases": {"FCC_A1": {"symbol": "α", "name": "Al-rich solid solution (fcc)"}, "DIAMOND_A4": {"id": "si", "symbol": "Si", "name": "Silicon (diamond cubic)"}}, "reference": {"invariants": [["eutectic", 577.0]], "source": "Eutectic 577 °C at 12.6 wt% Si (Murray and McAlister, Bull. Alloy Phase Diagrams 5 (1984) 74)"}},
+  {"id": "al-sn", "title": "Aluminium–tin", "components": ["AL", "SN"], "database": "cost507", "temperatureRange": [100, 720], "enabled": false, "disabledReason": "the Sn-rich fields near the degenerate eutectic are thinner than the board can show", "reference": {"invariants": [["eutectic", 228.3]], "source": "Degenerate eutectic 228.3 °C at 99.5 wt% Sn (McAlister and Kahan, Bull. Alloy Phase Diagrams 4 (1983) 410)"}},
+  {"id": "mg-si", "title": "Magnesium–silicon", "components": ["MG", "SI"], "database": "cost507", "temperatureRange": [300, 1500], "phases": {"MG2SI": {"id": "mg2si", "symbol": "Mg₂Si", "name": "Magnesium silicide"}, "DIAMOND_A4": {"id": "si", "symbol": "Si", "name": "Silicon (diamond cubic)"}}, "reference": {"invariants": [["eutectic", 637.6], ["eutectic", 945.0]], "congruent": [1085.0], "source": "Eutectics 637.6 °C and 945 °C; Mg₂Si melts congruently at 1085 °C (Nayeb-Hashemi and Clark, Bull. Alloy Phase Diagrams 5 (1984) 584)"}},
+  {"id": "al-zn", "title": "Aluminium–zinc", "components": ["AL", "ZN"], "database": "cost507", "temperatureRange": [300, 720], "enabled": false, "disabledReason": "fcc miscibility gap needs composition-set handling"},
+  {"id": "al-cu", "title": "Aluminium–copper (Al-rich)", "components": ["AL", "CU"], "database": "cost507", "temperatureRange": [300, 1150], "enabled": false, "disabledReason": "needs a partial composition window"},
+  {"id": "al-mg", "title": "Aluminium–magnesium", "components": ["AL", "MG"], "database": "cost507", "temperatureRange": [200, 720], "enabled": false, "disabledReason": "fitted solvus curves cross near the beta phase"},
+  {"id": "cu-mg", "title": "Copper–magnesium", "components": ["CU", "MG"], "database": "cumg", "temperatureRange": [300, 1150], "enabled": false, "disabledReason": "fitted curves cross near the congruent compounds"},
+  {"id": "mg-sn", "title": "Magnesium–tin", "components": ["MG", "SN"], "database": "cost507", "temperatureRange": [100, 850], "enabled": false, "disabledReason": "COST507 subset lacks Mg2Sn here, which the real diagram has"},
+  {"id": "al-ni", "title": "Aluminium–nickel", "components": ["AL", "NI"], "database": "cost507", "temperatureRange": [300, 1700], "enabled": false, "disabledReason": "COST507 subset lacks the Al-Ni intermetallics"},
+  {"id": "cu-si", "title": "Copper–silicon", "components": ["CU", "SI"], "database": "cost507", "temperatureRange": [300, 1500], "enabled": false, "disabledReason": "many thin intermetallic fields; not playable yet"},
+  {"id": "cu-zn", "title": "Copper–zinc (brass)", "components": ["CU", "ZN"], "database": "cost507", "temperatureRange": [300, 1150], "enabled": false, "disabledReason": "liquid range needs checking above 1150 °C"},
+  {"id": "mg-zn", "title": "Magnesium–zinc", "components": ["MG", "ZN"], "database": "cost507", "temperatureRange": [200, 700], "enabled": false, "disabledReason": "an invariant is traced without a node"},
+  {"id": "si-sn", "title": "Silicon–tin", "components": ["SI", "SN"], "database": "cost507", "temperatureRange": [100, 1500], "enabled": false, "disabledReason": "liquidus hugs the Sn edge"},
+  {"id": "al-li", "title": "Aluminium–lithium", "components": ["AL", "LI"], "database": "cost507", "temperatureRange": [100, 750], "enabled": false, "disabledReason": "fitted solidus and liquidus cross near Al"},
+  {"id": "sn-zn", "title": "Tin–zinc", "components": ["SN", "ZN"], "database": "cost507", "temperatureRange": [100, 460], "reference": {"invariants": [["eutectic", 198.5]], "source": "Eutectic 198.5 °C at 8.8 wt% Zn (Moser et al., Bull. Alloy Phase Diagrams 6 (1985) 330)"}, "phases": {"BCT_A5": {"symbol": "β", "name": "Sn-rich solid solution"}, "HCP_ZN": {"id": "zn", "symbol": "Zn", "name": "Zinc (hcp)"}}},
+  {"id": "cu-sn", "title": "Copper–tin (bronze)", "components": ["CU", "SN"], "database": "cost507", "temperatureRange": [200, 1150], "enabled": false, "disabledReason": "COST507 subset lacks the bronze intermetallics"},
+  {"id": "ag-cu", "title": "Silver–copper", "components": ["AG", "CU"], "database": "nist-solder", "temperatureRange": [300, 1150], "featured": true, "reference": {"invariants": [["eutectic", 779.1]], "source": "Eutectic 779.1 °C at 28.1 wt% Cu (Subramanian and Perepezko, J. Phase Equilib. 14 (1993) 62)"}},
+  {"id": "bi-sn", "title": "Bismuth–tin", "components": ["BI", "SN"], "database": "nist-solder", "temperatureRange": [0, 300], "featured": true, "reference": {"invariants": [["eutectic", 139.0]], "source": "Eutectic 139 °C at 43 wt% Sn (ASM Handbook Vol. 3)"}},
+  {"id": "ag-sn", "title": "Silver–tin", "components": ["AG", "SN"], "database": "nist-solder", "temperatureRange": [100, 1000], "enabled": false, "disabledReason": "reference values not yet entered"},
+  {"id": "bi-pb", "title": "Bismuth–lead", "components": ["BI", "PB"], "database": "nist-solder", "temperatureRange": [0, 350], "reference": {"invariants": [["peritectic", 184.0], ["eutectic", 125.0]], "source": "Peritectic 184 °C and eutectic 125 °C (ASM Handbook Vol. 3)"}},
+  {"id": "cu-pb", "title": "Copper–lead", "components": ["CU", "PB"], "database": "nist-solder", "temperatureRange": [250, 1150], "reference": {"invariants": [["monotectic", 955.0], ["eutectic", 326.0]], "source": "Monotectic 955 °C and eutectic 326 °C (ASM Handbook Vol. 3)"}},
+  {"id": "ag-pb", "title": "Silver–lead", "components": ["AG", "PB"], "database": "nist-solder", "temperatureRange": [200, 1000], "reference": {"invariants": [["eutectic", 304.0]], "source": "Eutectic 304 °C at 97.5 wt% Pb (ASM Handbook Vol. 3)"}},
+  {"id": "ag-bi", "title": "Silver–bismuth", "components": ["AG", "BI"], "database": "nist-solder", "temperatureRange": [200, 1000], "reference": {"invariants": [["eutectic", 262.0]], "source": "Eutectic 262 °C at 97.5 wt% Bi (ASM Handbook Vol. 3)"}}
+ ]
+}

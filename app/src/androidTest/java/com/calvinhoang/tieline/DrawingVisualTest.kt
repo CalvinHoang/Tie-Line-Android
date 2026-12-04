@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -13,8 +14,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.unit.dp
+import com.calvinhoang.tieline.core.RealSystemCatalogue
 import com.calvinhoang.tieline.core.generateSimpleRound
-import org.junit.Assert.assertEquals
+import com.calvinhoang.tieline.ui.PracticeTarget
+import com.calvinhoang.tieline.ui.practiceBoardFor
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -24,68 +28,67 @@ import org.junit.Test
 class DrawingVisualTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
 
-    private fun openBoard(task: String, tool: String): SemanticsNodeInteraction {
+    private fun openBoard(source: String, task: String, tool: String): SemanticsNodeInteraction {
         compose.onNodeWithText("Drawing practice").performClick()
+        compose.onNodeWithText(source).performClick()
         compose.onNodeWithText(task).performClick()
         compose.onNodeWithText(tool).performClick()
-        return compose.onNodeWithContentDescription("Eutectic drawing board").assertIsDisplayed()
+        return compose.onNodeWithContentDescription("Liquidus drawing board").assertIsDisplayed()
     }
 
-    private fun anchors(seed: UInt): Pair<Offset, Offset> {
-        val points = generateSimpleRound(seed).solution.points.associate { point ->
-            point.roleId to Offset(
-                (point.point.compositionBPercent / 100).toFloat(),
-                (1 - point.point.temperatureCelsius / 1100).toFloat(),
-            )
-        }
-        return points.getValue("a-melt") to points.getValue("eutectic")
+    /** Unit board coordinates to pixels, matching the board's 30 dp plot inset. */
+    private fun TouchInjectionScope.pixel(p: Offset): Offset {
+        val inset = 30.dp.toPx()
+        return Offset(inset + p.x * (width - 2 * inset), inset + p.y * (height - 2 * inset))
     }
 
-    private fun Offset.pixel(width: Int, height: Int) = Offset(
-        (x * width).coerceIn(1f, width - 1f),
-        (y * height).coerceIn(1f, height - 1f),
-    )
+    private fun TouchInjectionScope.trace(target: PracticeTarget) {
+        val samples = target.samples
+        swipe(curve = { time ->
+            val position = time / 900f * (samples.size - 1)
+            val index = position.toInt().coerceAtMost(samples.size - 2)
+            val fraction = (position - index).coerceIn(0f, 1f)
+            pixel(samples[index] + (samples[index + 1] - samples[index]) * fraction)
+        }, durationMillis = 900)
+    }
 
-    @Test fun leadTinCanBeSolvedAndRestarted() {
-        val board = openBoard("Solve from clues", "Place & bend")
-        compose.onNodeWithText("Lead–tin reference").performClick()
-        val eutectic = Offset(.6213f, 1f - 182.2f / 350f)
-        for (melt in listOf(Offset(0f, 1f - 327.5f / 350f), Offset(1f, 1f - 231.9f / 350f))) {
-            board.performTouchInput { click(melt.pixel(width, height)) }
-            board.performTouchInput { click(eutectic.pixel(width, height)) }
-        }
+    private val leadTin get() = practiceBoardFor(RealSystemCatalogue.system("pb-sn"))
+
+    @Test fun tracingRealLeadTinLiquidusPassesAndRestartClears() {
+        val board = openBoard("Pb–Sn", "Copy reference", "Sketch")
+        leadTin.targets.forEach { target -> board.performTouchInput { trace(target) } }
         compose.onNodeWithText("Check").performClick()
-        compose.onNodeWithText("Both branches reconstructed.").assertIsDisplayed()
+        compose.onNodeWithText("All 2 branches reconstructed.").assertIsDisplayed()
         compose.onNodeWithText("Restart").performClick()
         compose.onNodeWithText("0 drawn", substring = true).assertIsDisplayed()
     }
-    @Test fun sketchShadesNewFieldAndUndoRestoresReferencePixels() {
-        val board = openBoard("Copy reference", "Sketch")
-        val before = board.captureToImage().asAndroidBitmap()
-        val (start, end) = anchors(7u)
-        board.performTouchInput { swipe(start.pixel(width, height), end.pixel(width, height)) }
+
+    @Test fun aRuledStraightLineFailsCopyReference() {
+        val board = openBoard("Pb–Sn", "Copy reference", "Sketch")
+        val target = leadTin.targets.first { it.a.x == 0f || it.b.x == 0f }
+        board.performTouchInput { swipe(pixel(target.a), pixel(target.b), durationMillis = 600) }
         compose.onNodeWithText("1 drawn", substring = true).assertIsDisplayed()
-        val drawn = board.captureToImage().asAndroidBitmap()
-        // Probe well inside the triangle bounded by the stroke, frame and isotherm.
-        val inside = Offset(end.x * .2f, start.y * .25f + end.y * .75f).pixel(drawn.width, drawn.height)
-        val x = inside.x.toInt()
-        val y = inside.y.toInt()
-        assertFalse(before.getPixel(x, y) == drawn.getPixel(x, y))
-        assertEquals(before.getPixel(before.width / 2, 2), drawn.getPixel(drawn.width / 2, 2))
-        compose.onNodeWithText("Undo").performClick()
-        assertTrue(before.sameAs(board.captureToImage().asAndroidBitmap()))
+        compose.onNodeWithText("Check").performClick()
+        compose.onNodeWithText("0 of 2 match", substring = true).assertIsDisplayed()
+    }
+
+    @Test fun strokeStartingOnTheLeadDotIsKept() {
+        // The Pb melting point sits on the left edge; its stroke must not be lost to the back gesture.
+        val board = openBoard("Pb–Sn", "Copy reference", "Sketch")
+        val target = leadTin.targets.first { it.a.x == 0f || it.b.x == 0f }
+        board.performTouchInput { trace(if (target.a.x == 0f) target else target.copy(a = target.b, b = target.a, samples = target.samples.reversed())) }
+        compose.onNodeWithText("1 drawn", substring = true).assertIsDisplayed()
     }
 
     @Test fun bendingChangesExistingBranchAndUndoRestoresItsStraightShape() {
-        val board = openBoard("Solve from clues", "Place & bend")
-        val (start, end) = anchors(71u)
-        board.performTouchInput { click(start.pixel(width, height)) }
-        board.performTouchInput { click(end.pixel(width, height)) }
+        val board = openBoard("Generated", "Solve from clues", "Place & bend")
+        val generated = practiceBoardFor(generateSimpleRound(71u))
+        val target = generated.targets.first()
+        board.performTouchInput { click(pixel(target.a)) }
+        board.performTouchInput { click(pixel(target.b)) }
         val straight = board.captureToImage().asAndroidBitmap()
-        val middle = (start + end) / 2f
-        board.performTouchInput {
-            swipe(middle.pixel(width, height), Offset(middle.x, middle.y - .1f).pixel(width, height))
-        }
+        val middle = (target.a + target.b) / 2f
+        board.performTouchInput { swipe(pixel(middle), pixel(Offset(middle.x, middle.y - .1f))) }
         compose.onNodeWithText("1 drawn", substring = true).assertIsDisplayed()
         assertFalse(straight.sameAs(board.captureToImage().asAndroidBitmap()))
         compose.onNodeWithText("Undo").performClick()

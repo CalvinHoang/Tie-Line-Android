@@ -1,0 +1,76 @@
+{
+ "schema": "tie-line-real-system/1",
+ "systems": [
+  {
+   "id": "pb-sn",
+   "title": "Lead–tin",
+   "components": [
+    "Pb",
+    "Sn"
+   ],
+   "featured": true,
+   "fieldCount": 6,
+   "tags": [
+    "eutectic"
+   ],
+   "file": "pb-sn.json"
+  },
+  {
+   "id": "cu-ni",
+   "title": "Copper–nickel",
+   "components": [
+    "Cu",
+    "Ni"
+   ],
+   "featured": true,
+   "fieldCount": 3,
+   "tags": [
+    "isomorphous"
+   ],
+   "file": "cu-ni.json"
+  },
+  {
+   "id": "al-si",
+   "title": "Aluminium–silicon",
+   "components": [
+    "Al",
+    "Si"
+   ],
+   "featured": true,
+   "fieldCount": 5,
+   "tags": [
+    "eutectic"
+   ],
+   "file": "al-si.json"
+  },
+  {
+   "id": "mg-si",
+   "title": "Magnesium–silicon",
+   "components": [
+    "Mg",
+    "Si"
+   ],
+   "featured": false,
+   "fieldCount": 7,
+   "tags": [
+    "eutectic",
+    "line-compound"
+   ],
+   "file": "mg-si.json"
+  },
+  {
+   "id": "sn-zn",
+   "title": "Tin–zinc",
+   "components": [
+    "Sn",
+    "Zn"
+   ],
+   "featured": false,
+   "fieldCount": 6,
+   "tags": [
+    "eutectic"
+   ],
+   "file": "sn-zn.json"
+  }
+ ]
+}

@@ -4,7 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.systemGestureExclusion
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.listSaver
@@ -12,60 +16,42 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.dp
-import com.calvinhoang.tieline.core.LogicalPoint
-import com.calvinhoang.tieline.core.leadTinRound
+import androidx.compose.ui.unit.sp
+import com.calvinhoang.tieline.core.RealSystemCatalogue
 import com.calvinhoang.tieline.core.generateSimpleRound
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.platform.LocalConfiguration
-import kotlin.math.roundToInt
 
-internal data class PracticeCurve(val a: Offset, val control: Offset, val b: Offset) {
-    fun at(t: Float) = a * ((1-t)*(1-t)) + control * (2*t*(1-t)) + b * (t*t)
-    fun through(mid: Offset) = copy(control = mid * 2f - (a + b) * .5f)
-}
-
+// Each curve is saved as a, control, b, the ink length, then the ink points.
 private val curvesSaver = listSaver<List<PracticeCurve>, Float>(
-    save = { curves -> curves.flatMap { listOf(it.a.x, it.a.y, it.control.x, it.control.y, it.b.x, it.b.y) } },
-    restore = { values -> values.chunked(6).map { PracticeCurve(Offset(it[0], it[1]), Offset(it[2], it[3]), Offset(it[4], it[5])) } },
+    save = { curves ->
+        curves.flatMap { c ->
+            listOf(c.a.x, c.a.y, c.control.x, c.control.y, c.b.x, c.b.y, c.trace.size.toFloat()) + c.trace.flatMap { listOf(it.x, it.y) }
+        }
+    },
+    restore = { values ->
+        val out = mutableListOf<PracticeCurve>()
+        var i = 0
+        while (i + 7 <= values.size) {
+            val n = values[i + 6].toInt()
+            val trace = (0 until n).map { k -> Offset(values[i + 7 + 2 * k], values[i + 8 + 2 * k]) }
+            out += PracticeCurve(Offset(values[i], values[i + 1]), Offset(values[i + 2], values[i + 3]), Offset(values[i + 4], values[i + 5]), trace)
+            i += 7 + 2 * n
+        }
+        out
+    },
 )
-
-private fun LogicalPoint.unitPoint(top: Double) = Offset((compositionBPercent / 100).toFloat(), (1 - temperatureCelsius / top).toFloat())
-
-// Composition parameterises these single-valued liquidus branches.
-// This also handles a stroke drawn from the eutectic toward a pure component.
-internal fun fitPracticeStroke(a: Offset, b: Offset, samples: List<Offset>): PracticeCurve {
-    val width = b.x - a.x
-    if (width == 0f) return PracticeCurve(a, (a + b) * .5f, b)
-    var weighted = Offset.Zero
-    var total = 0f
-    for (p in samples) {
-        val t = ((p.x - a.x) / width).coerceIn(0f, 1f)
-        val weight = 2*t*(1-t)
-        weighted += (p - a*((1-t)*(1-t)) - b*(t*t)) * weight
-        total += weight*weight
-    }
-    return PracticeCurve(a, if (total > .001f) weighted / total else (a+b)*.5f, b)
-}
-
-internal fun matchesPracticeCurve(actual: PracticeCurve, target: PracticeCurve, copying: Boolean): Boolean {
-    val forward = actual.a == target.a && actual.b == target.b
-    if (!forward && !(actual.b == target.a && actual.a == target.b)) return false
-    // A simple eutectic branch must progress monotonically between its two anchors.
-    if (actual.control.x !in minOf(actual.a.x, actual.b.x)..maxOf(actual.a.x, actual.b.x) ||
-        actual.control.y !in minOf(actual.a.y, actual.b.y)..maxOf(actual.a.y, actual.b.y)) return false
-    return !copying || (1..9).all {
-        val t = it / 10f
-        (actual.at(t) - target.at(if (forward) t else 1-t)).getDistance() < .055f
-    }
-}
 
 @Composable
 internal fun DrawingPractice(onExit: () -> Unit) {
@@ -73,26 +59,22 @@ internal fun DrawingPractice(onExit: () -> Unit) {
     var copy by rememberSaveable { mutableStateOf(true) }
     var sketch by rememberSaveable { mutableStateOf(true) }
     var round by rememberSaveable { mutableIntStateOf(0) }
+    val systems = remember { RealSystemCatalogue.index() }
+    var systemId by rememberSaveable { mutableStateOf(systems.firstOrNull { it.id == "pb-sn" }?.id ?: systems.firstOrNull()?.id) }
     val seed = (if (copy) 7u else 71u) + round.toUInt()
-    var leadTin by rememberSaveable { mutableStateOf(false) }
-    val solution = remember(seed, leadTin) {
-        if (leadTin) leadTinRound(seed).solution else generateSimpleRound(seed).solution
+    val board = remember(seed, systemId) {
+        systemId?.let { id -> runCatching { practiceBoardFor(RealSystemCatalogue.system(id)) }.getOrNull() }
+            ?: practiceBoardFor(generateSimpleRound(seed))
     }
-    val top = if (leadTin) 350.0 else 1100.0
-    val points = remember(solution) { solution.points.associate { it.roleId to it.point.unitPoint(top) } }
-    val allCurves = remember(solution) { solution.curves.map {
-        PracticeCurve(points.getValue(it.startRoleId), it.recommendedControl.unitPoint(top), points.getValue(it.endRoleId))
-    } }
-    val reference = allCurves.take(2)
-    val anchors = remember(reference) { reference.flatMap { listOf(it.a, it.b) }.distinct() }
-    val eut = points.getValue("eutectic")
-    var curves by rememberSaveable(seed, leadTin, stateSaver = curvesSaver) { mutableStateOf(emptyList()) }
-    var pending by remember(seed, leadTin, sketch) { mutableStateOf<Offset?>(null) }
-    var ink by remember(seed, leadTin, sketch) { mutableStateOf(emptyList<Offset>()) }
-    var editing by remember(seed, leadTin, sketch) { mutableIntStateOf(-1) }
-    var preview by remember(seed, leadTin, sketch) { mutableStateOf<PracticeCurve?>(null) }
-    var message by rememberSaveable(seed, leadTin) { mutableStateOf("") }
-    val history = remember(seed, leadTin) { mutableStateListOf<List<PracticeCurve>>() }
+    val key = board.id
+    val anchors = board.anchors
+    var curves by rememberSaveable(key, stateSaver = curvesSaver) { mutableStateOf(emptyList()) }
+    var pending by remember(key, sketch) { mutableStateOf<Offset?>(null) }
+    var ink by remember(key, sketch) { mutableStateOf(emptyList<Offset>()) }
+    var editing by remember(key, sketch) { mutableIntStateOf(-1) }
+    var preview by remember(key, sketch) { mutableStateOf<PracticeCurve?>(null) }
+    var message by rememberSaveable(key) { mutableStateOf("") }
+    val history = remember(key) { mutableStateListOf<List<PracticeCurve>>() }
     fun commit(next: List<PracticeCurve>) {
         history.add(curves)
         curves = next
@@ -101,6 +83,13 @@ internal fun DrawingPractice(onExit: () -> Unit) {
     val color = MaterialTheme.colorScheme.onSurface
     val accent = MaterialTheme.colorScheme.primary
     val guide = MaterialTheme.colorScheme.outline
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    // The plot sits inside the canvas, so dots on the pure-component edges keep a
+    // full touch target and stay clear of the screen edge.
+    val insetPx = with(density) { 30.dp.toPx() }
+    val touchPx = with(density) { 24.dp.toPx() }
     val compact = LocalConfiguration.current.screenHeightDp < 540
     val page = if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier
     Column(Modifier.fillMaxSize().systemBarsPadding().then(page).padding(horizontal = 12.dp)) {
@@ -108,13 +97,17 @@ internal fun DrawingPractice(onExit: () -> Unit) {
             TextButton(onClick = onExit) { Text("Back") }
             Text("Drawing practice", style = MaterialTheme.typography.titleLarge)
         }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(systemId == null, { systemId = null }, { Text("Generated") })
+            systems.forEach { system ->
+                FilterChip(systemId == system.id, { systemId = system.id }, { Text(system.components.joinToString("–")) })
+            }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(copy, { copy = true }, { Text("Copy reference") })
             FilterChip(!copy, { copy = false }, { Text("Solve from clues") })
         }
-        FilterChip(leadTin, { leadTin = !leadTin }, { Text("Lead–tin reference") })
-        if (leadTin) Text("Pb–Sn · 182.2 °C · 62.13 wt% Sn. Reconstruct the two liquidus branches on the schematic.")
-        else Text("One eutectic at ${solution.invariants.single().temperatureCelsius.toInt()} °C and ${(eut.x*100).roundToInt()}% B. Two liquidus branches connect the melting points to it.")
+        Text(board.clue, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(sketch, { sketch = true }, { Text("Sketch") })
             FilterChip(!sketch, { sketch = false }, { Text("Place & bend") })
@@ -122,14 +115,25 @@ internal fun DrawingPractice(onExit: () -> Unit) {
         Text(if (sketch) "Draw between dots. Drag a curve’s centre handle to refine it."
              else if (pending == null) "Tap two dots, then pull the centre handle to bend the line."
              else "Tap the other endpoint.")
-        Text("Temperature ↑", style = MaterialTheme.typography.labelSmall)
-        val plotHeight = if (compact) Modifier.height(225.dp) else Modifier.weight(1f)
-        Canvas(plotHeight.fillMaxWidth().padding(14.dp)
-            .semantics { contentDescription = "Eutectic drawing board" }
-            .pointerInput(seed, leadTin, sketch) {
-                fun pixel(p: Offset) = Offset(p.x * size.width, p.y * size.height)
-                fun unit(p: Offset) = Offset((p.x/size.width).coerceIn(0f,1f), (p.y/size.height).coerceIn(0f,1f))
-                fun near(p: Offset, v: Offset) = (p-pixel(v)).getDistance() <= 20.dp.toPx()
+        Text(if (board.ticks.isEmpty()) "Temperature ↑" else "T (°C) ↑", style = MaterialTheme.typography.labelSmall)
+        val plotHeight = if (compact) Modifier.height(240.dp) else Modifier.weight(1f)
+        Canvas(plotHeight.fillMaxWidth()
+            .semantics { contentDescription = "Liquidus drawing board" }
+            // Strokes that start on an edge dot must not be taken as the system back gesture.
+            .then(anchors.fold(Modifier as Modifier) { modifier, anchor ->
+                modifier.systemGestureExclusion { coordinates ->
+                    val w = coordinates.size.width - 2 * insetPx
+                    val h = coordinates.size.height - 2 * insetPx
+                    val centre = Offset(insetPx + anchor.x * w, insetPx + anchor.y * h)
+                    Rect(centre, touchPx * 2)
+                }
+            })
+            .pointerInput(key, sketch) {
+                fun plotW() = size.width - 2 * insetPx
+                fun plotH() = size.height - 2 * insetPx
+                fun pixel(p: Offset) = Offset(insetPx + p.x * plotW(), insetPx + p.y * plotH())
+                fun unit(p: Offset) = Offset(((p.x - insetPx) / plotW()).coerceIn(0f, 1f), ((p.y - insetPx) / plotH()).coerceIn(0f, 1f))
+                fun near(p: Offset, v: Offset) = (p-pixel(v)).getDistance() <= touchPx
                 fun anchor(p: Offset) = anchors.minByOrNull { (pixel(it)-p).getDistance() }?.takeIf { near(p,it) }
                 try {
                     awaitEachGesture {
@@ -169,10 +173,12 @@ internal fun DrawingPractice(onExit: () -> Unit) {
                             } else if (!sketch && !moved && end != null) {
                                 val first = pending
                                 if (first == null) pending = end else {
-                                    if (first != end) commit(curves + PracticeCurve(first,(first+end)*.5f,end))
+                                    if (first != end) commit(curves + PracticeCurve(first, (first+end)*.5f, end))
                                     pending = null
                                 }
                             } else if (sketch) message = "Start and finish on marked dots."
+                        } else if (sketch && start != null) {
+                            message = "Stroke interrupted. Try again from the dot."
                         }
                         editing = -1
                         preview = null
@@ -180,43 +186,39 @@ internal fun DrawingPractice(onExit: () -> Unit) {
                     }
                 } finally { editing = -1; preview = null; ink = emptyList() }
             }) {
-            fun px(p: Offset) = Offset(p.x*size.width,p.y*size.height)
+            val w = size.width - 2 * insetPx
+            val h = size.height - 2 * insetPx
+            fun px(p: Offset) = Offset(insetPx + p.x * w, insetPx + p.y * h)
             fun path(c: PracticeCurve) = Path().apply {
-                val a=px(c.a); val b=px(c.b); val h=px(c.control)
-                moveTo(a.x,a.y); quadraticBezierTo(h.x,h.y,b.x,b.y)
+                val a=px(c.a); val b=px(c.b); val q=px(c.control)
+                moveTo(a.x,a.y); quadraticBezierTo(q.x,q.y,b.x,b.y)
             }
-            drawRect(guide,style=Stroke(1.dp.toPx()))
-            val left = points.getValue(if (leadTin) "alpha-eut" else "left-eut")
-            val right = points.getValue(if (leadTin) "beta-eut" else "right-eut")
-            drawLine(guide, px(left), px(right), 2.dp.toPx())
-            allCurves.drop(2).forEach { drawPath(path(it), guide, style = Stroke(2.dp.toPx())) }
-            if (copy) reference.forEach { drawPath(path(it),guide,style=Stroke(2.dp.toPx(),pathEffect=PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(),5.dp.toPx())))) }
+            fun polyline(points: List<Offset>) = Path().apply {
+                points.forEachIndexed { i, p -> val s = px(p); if (i == 0) moveTo(s.x, s.y) else lineTo(s.x, s.y) }
+            }
+            drawRect(guide, topLeft = Offset(insetPx, insetPx), size = androidx.compose.ui.geometry.Size(w, h), style = Stroke(1.dp.toPx()))
+            board.ticks.forEach { (y, label) ->
+                val at = px(Offset(0f, y))
+                drawLine(guide, at, at - Offset(6.dp.toPx(), 0f), 1.dp.toPx())
+                val text = measurer.measure(label, TextStyle(color = muted, fontSize = 9.sp))
+                drawText(text, topLeft = at - Offset(text.size.width + 7.dp.toPx(), text.size.height / 2f))
+            }
+            board.guides.forEach { drawPath(polyline(it), guide, style = Stroke(2.dp.toPx())) }
+            if (copy) board.targets.forEach {
+                drawPath(polyline(it.samples), guide, style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 5.dp.toPx()))))
+            }
             curves.forEachIndexed { i, c ->
                 val current = if (i == editing) preview ?: c else c
-                val outer = when (eut) { current.a -> current.b; current.b -> current.a; else -> null }
-                if (outer != null) {
-                    val solidus = if (leadTin) allCurves[if (outer.x == 0f) 2 else 3] else null
-                    val corner = px(solidus?.b ?: Offset(outer.x, eut.y))
-                    val boundary = if (current.a == outer) current else PracticeCurve(outer, current.control, eut)
-                    val region = path(boundary).apply {
-                        lineTo(corner.x, corner.y)
-                        if (solidus != null) {
-                            val control = px(solidus.control)
-                            quadraticBezierTo(control.x, control.y, px(outer).x, px(outer).y)
-                        }
-                        close()
-                    }
-                    drawPath(region, accent.copy(alpha = .10f))
-                }
-                drawPath(path(current),accent,style=Stroke(3.dp.toPx()))
+                // Show sketched ink as drawn, so what is graded is what the player sees.
+                drawPath(if (current.trace.size >= 2) polyline(current.trace) else path(current),accent,style=Stroke(3.dp.toPx()))
                 drawCircle(accent,5.dp.toPx(),px(current.at(.5f)))
             }
             ink.zipWithNext { a,b -> drawLine(accent,px(a),px(b),3.dp.toPx()) }
             anchors.forEach { drawCircle(color,5.dp.toPx(),px(it)) }
             pending?.let { drawCircle(accent,9.dp.toPx(),px(it),style=Stroke(2.dp.toPx())) }
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(if (leadTin) "Pb" else "Pure A"); Text(if (leadTin) "wt% Sn →" else "Composition →"); Text(if (leadTin) "Sn" else "Pure B")
+        Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(board.leftLabel); Text(board.compositionLabel); Text(board.rightLabel)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(enabled = pending != null || history.isNotEmpty() || curves.isNotEmpty(), onClick = {
@@ -225,12 +227,16 @@ internal fun DrawingPractice(onExit: () -> Unit) {
                 message = ""
             }) { Text("Undo") }
             Button(onClick = {
-                val correct = reference.count { goal -> curves.any { matchesPracticeCurve(it,goal,copy) } }
-                message = if (correct == 2 && curves.size == 2) "Both branches reconstructed."
-                    else "$correct of 2 branches match. ${if (curves.size > 2) "Undo extra curves." else "Check endpoints and bends."}"
+                val total = board.targets.size
+                val correct = board.targets.count { goal -> curves.any { matchesPracticeCurve(it, goal, copy) } }
+                message = if (correct == total && curves.size == total) {
+                    if (total == 1) "Liquidus reconstructed." else "All $total branches reconstructed."
+                } else {
+                    "$correct of $total match. ${if (curves.size > total) "Undo extra curves." else if (copy) "Follow the dashed curve more closely." else "Check endpoints and bends."}"
+                }
             }) { Text("Check") }
             Text("  ${curves.size} drawn")
-            TextButton(onClick = { round++ }) { Text(if (leadTin) "Restart" else "New round") }
+            TextButton(onClick = { round++; curves = emptyList(); history.clear() }) { Text(if (systemId != null) "Restart" else "New round") }
         }
         if (message.isNotEmpty()) Text(message)
     }

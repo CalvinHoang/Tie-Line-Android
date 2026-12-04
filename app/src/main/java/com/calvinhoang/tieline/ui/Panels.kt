@@ -48,6 +48,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.calvinhoang.tieline.core.Difficulty
+import com.calvinhoang.tieline.core.isRealDifficulty
+import com.calvinhoang.tieline.core.realSystemIdOf
 import com.calvinhoang.tieline.core.formatElapsed
 import com.calvinhoang.tieline.game.GameSettings
 import com.calvinhoang.tieline.game.PlayerProfile
@@ -174,8 +176,12 @@ private fun StatisticsPanel(profile: PlayerProfile) {
             Text("${currentStreak(profile.history)} day streak", style = MaterialTheme.typography.titleMedium)
             Text("Only consecutive local-calendar days with scored solves count.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-        items(difficultyLabels) { (difficulty, label) ->
-            val statistics = statisticsFor(profile.history, difficulty)
+        // Real systems share one row: each is a single fixed board, not a difficulty.
+        val realHistory = profile.history.filter { isRealDifficulty(it.difficulty) }.map { it.copy(difficulty = "real") }
+        val rows = difficultyLabels.map { (difficulty, label) -> Triple(label, profile.history, difficulty) } +
+            listOf(Triple("Real systems", realHistory, "real"))
+        items(rows) { (label, history, difficulty) ->
+            val statistics = statisticsFor(history, difficulty)
             Column {
                 Text(label, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
                 Row(Modifier.fillMaxWidth().padding(top = 7.dp), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -193,7 +199,12 @@ private fun StatisticsPanel(profile: PlayerProfile) {
                 // The source's recent list carries the round and its outcome only.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Column(Modifier.weight(1f)) {
-                        Text("${record.difficulty.replaceFirstChar { it.uppercase() }} · ${record.family.replace('-', ' ')}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val title = if (isRealDifficulty(record.difficulty)) {
+                            "Real · " + realSystemIdOf(record.difficulty).split('-').joinToString("–") { it.replaceFirstChar(Char::uppercase) }
+                        } else {
+                            "${record.difficulty.replaceFirstChar { it.uppercase() }} · ${record.family.replace('-', ' ')}"
+                        }
+                        Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${record.outcome} · ${formatElapsed(record.elapsedMilliseconds)}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                     }
                 }

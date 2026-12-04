@@ -1403,7 +1403,7 @@ private val EASY_RULES = listOf(
 )
 
 fun generateRound(rawSeed: UInt, difficulty: Difficulty = "normal"): GeneratedRound {
-    if (difficulty == "pb-sn") return leadTinRound(rawSeed)
+    if (isRealDifficulty(difficulty)) return realSystemRound(RealSystemCatalogue.system(realSystemIdOf(difficulty)), rawSeed)
     if (difficulty == "normal" || difficulty == "hard") {
         val round = annotateRound(generateRuleComposedRound(rawSeed, difficulty)); val counts = round.solution.invariants.groupingBy { it.reactionType }.eachCount(); val types = counts.keys.toList()
         return round.copy(generationContract = GenerationContract(if (difficulty == "hard") "large-binary-hard" else "rule-composed-normal", 1.0, 100.0, types, counts, emptyList()))
