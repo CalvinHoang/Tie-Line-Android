@@ -1,0 +1,5 @@
+# Thermodynamic databases are fetched by whoever runs the pipeline; only
+# computed boundaries ship in the app.
+databases/
+preview/
+__pycache__/

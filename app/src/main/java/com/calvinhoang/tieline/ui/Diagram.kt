@@ -373,6 +373,19 @@ fun PhaseDiagram(
             buildList {
                 add(LabelDraw(text.measure(puzzle.endMemberLabels.left, axisStyle), null, SvgPoint(FRAME.left, FRAME.bottom + 26)))
                 add(LabelDraw(text.measure(puzzle.endMemberLabels.right, axisStyle), null, SvgPoint(FRAME.right, FRAME.bottom + 26)))
+                // Real systems carry a temperature scale in °C and a composition unit.
+                puzzle.temperatureAxis?.let { axis ->
+                    val tickStyle = TextStyle(axisColor, legibleAxisSize(16f), fontFamily = bodyFont)
+                    axis.ticksCelsius.forEach { celsius ->
+                        val measured = text.measure(celsius.roundToInt().toString(), tickStyle)
+                        val y = logicalToSvg(LogicalPoint(0.0, axis.logical(celsius))).y
+                        val halfWidth = measured.size.width / svgToPx / 2.0
+                        val halfHeight = measured.size.height / svgToPx / 2.0
+                        add(LabelDraw(measured, null, SvgPoint(FRAME.left - 13 - halfWidth, y - halfHeight)))
+                    }
+                    add(LabelDraw(text.measure("°C", tickStyle), null, SvgPoint(FRAME.left - 30, FRAME.top - 40)))
+                    add(LabelDraw(text.measure(axis.compositionLabel, tickStyle), null, SvgPoint((FRAME.left + FRAME.right) / 2, FRAME.bottom + 28)))
+                }
                 compositionSites.forEach { site ->
                     val x = logicalToSvg(LogicalPoint(site.compositionBPercent, 0.0)).x
                     site.label?.let { label ->
@@ -572,7 +585,18 @@ fun PhaseDiagram(
                 }
             }
 
-            state.points.forEach { drawCircle(paper, 4.2f, board.screen(it.point)); drawCircle(ink, 3.0f, board.screen(it.point), style = Stroke(1.5f)) }
+            // Real boards join quadratic pieces at "knot" points; they are not features to mark.
+            state.points.forEach {
+                if (it.roleId.startsWith("knot-")) return@forEach
+                drawCircle(paper, 4.2f, board.screen(it.point)); drawCircle(ink, 3.0f, board.screen(it.point), style = Stroke(1.5f))
+            }
+
+            puzzle.temperatureAxis?.let { axis ->
+                axis.ticksCelsius.forEach { celsius ->
+                    val y = logicalToSvg(LogicalPoint(0.0, axis.logical(celsius))).y
+                    drawLine(hairline, board.screen(SvgPoint(FRAME.left - 9, y)), board.screen(SvgPoint(FRAME.left, y)), 1.5f * plateScale)
+                }
+            }
 
             interactiveCompositionSites.forEach { (x, _, _) ->
                 drawLine(

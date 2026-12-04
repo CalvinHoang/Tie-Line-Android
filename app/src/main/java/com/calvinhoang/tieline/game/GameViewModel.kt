@@ -8,6 +8,10 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.calvinhoang.tieline.core.ConstructionState
 import com.calvinhoang.tieline.core.Difficulty
+import com.calvinhoang.tieline.core.RealSystemCatalogue
+import com.calvinhoang.tieline.core.RealSystemSummary
+import com.calvinhoang.tieline.core.isRealDifficulty
+import com.calvinhoang.tieline.core.realDifficultyOf
 import com.calvinhoang.tieline.core.GeneratedRound
 import com.calvinhoang.tieline.core.PointerPosition
 import com.calvinhoang.tieline.core.ViewportState
@@ -33,7 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
-private val difficulties: List<Difficulty> = listOf("easy", "normal", "hard")
+private val generatedDifficulties: List<Difficulty> = listOf("easy", "normal", "hard")
 private const val PERSIST_DEBOUNCE_MILLISECONDS = 500L
 
 data class GameUiState(
@@ -47,7 +51,13 @@ data class GameUiState(
     val resumableDifficulties: Set<Difficulty> = emptySet(),
     val studyingResult: Boolean = false,
     val foreground: Boolean = true,
-)
+    /** Real systems bundled with the app, featured first. Empty until the catalogue loads. */
+    val realSystems: List<RealSystemSummary> = emptyList(),
+) {
+    val realMode: Boolean get() = isRealDifficulty(difficulty)
+    val modeDifficulties: List<Difficulty>
+        get() = if (realMode) realSystems.map { realDifficultyOf(it.id) } else generatedDifficulties
+}
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
     private val persistence = GamePersistence(application)
@@ -58,14 +68,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         private set
 
     init {
+        val assets = application.assets
+        RealSystemCatalogue.install { name -> assets.open("real-systems/$name").bufferedReader().use { it.readText() } }
         viewModelScope.launch {
-            val home = withContext(Dispatchers.IO) {
-                persistence.loadHomeState(difficulties)
+            val (home, realSystems) = withContext(Dispatchers.IO) {
+                val realSystems = RealSystemCatalogue.index()
+                persistence.loadHomeState(generatedDifficulties + realSystems.map { realDifficultyOf(it.id) }) to realSystems
             }
+            val last = home.profile.lastDifficulty
+            val available = last in generatedDifficulties || realSystems.any { realDifficultyOf(it.id) == last }
             state = state.copy(
                 profile = home.profile,
-                difficulty = home.profile.lastDifficulty,
+                difficulty = if (available) last else "normal",
                 resumableDifficulties = home.resumableDifficulties,
+                realSystems = realSystems,
             )
         }
     }
@@ -115,8 +131,21 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun cycleDifficulty(delta: Int) {
-        val current = difficulties.indexOf(state.difficulty)
-        state = state.copy(difficulty = difficulties[(current + delta + difficulties.size) % difficulties.size])
+        val options = state.modeDifficulties
+        if (options.isEmpty()) return
+        val current = options.indexOf(state.difficulty).coerceAtLeast(0)
+        state = state.copy(difficulty = options[(current + delta + options.size) % options.size])
+    }
+
+    /** Switches between procedurally generated diagrams and the real-system database. */
+    fun setRealMode(real: Boolean) {
+        if (real == state.realMode) return
+        val target = if (real) {
+            state.realSystems.firstOrNull()?.let { realDifficultyOf(it.id) } ?: return
+        } else {
+            "normal"
+        }
+        state = state.copy(difficulty = target)
     }
 
     fun openPanel(value: String) {
@@ -175,7 +204,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun newPuzzle() {
         start(resume = false)
-        state = state.copy(feedback = "New diagram generated")
+        state = state.copy(feedback = if (state.realMode) "Board cleared" else "New diagram generated")
     }
 
     fun goHome() {

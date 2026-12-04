@@ -156,6 +156,19 @@ data class ExpectedFieldSpec(
 
 data class EndMemberLabels(val left: String, val right: String)
 
+/**
+ * Real temperature scale for boards computed from measured systems. Geometry
+ * stays on the internal 0–1100 scale; this maps it back to °C for the axis.
+ */
+data class TemperatureAxis(
+    val minimumCelsius: Double,
+    val maximumCelsius: Double,
+    val ticksCelsius: List<Double>,
+    val compositionLabel: String,
+) {
+    fun logical(celsius: Double) = (celsius - minimumCelsius) / (maximumCelsius - minimumCelsius) * 1100.0
+}
+
 data class PuzzleDefinition(
     val schemaVersion: String,
     val id: String,
@@ -176,6 +189,7 @@ data class PuzzleDefinition(
     val expectedFieldCount: Int,
     val expectedFields: List<ExpectedFieldSpec>,
     val allowExtraGeometryOnSubmit: Boolean,
+    val temperatureAxis: TemperatureAxis? = null,
 )
 
 data class HiddenPointSolution(val roleId: PointRoleId, val point: LogicalPoint)

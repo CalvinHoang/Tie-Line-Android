@@ -1,6 +1,8 @@
 package com.calvinhoang.tieline.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +41,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,7 +54,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -62,6 +69,7 @@ import com.calvinhoang.tieline.core.DiagramLabelDefinition
 import com.calvinhoang.tieline.core.activeMilliseconds
 import com.calvinhoang.tieline.core.formatElapsed
 import com.calvinhoang.tieline.core.maximumViewportScale
+import com.calvinhoang.tieline.core.realDifficultyOf
 import com.calvinhoang.tieline.game.GameViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -135,8 +143,17 @@ private fun LifecycleTimerEffect(game: GameViewModel) {
 
 @Composable
 private fun HomeScreen(game: GameViewModel) {
+    var drawingOpen by rememberSaveable { mutableStateOf(false) }
+    if (drawingOpen) {
+        DrawingPractice { drawingOpen = false }
+        return
+    }
     val ui = game.state
-    val info = DIFFICULTIES.first { it.id == ui.difficulty }
+    val info = DIFFICULTIES.firstOrNull { it.id == ui.difficulty }
+        ?: ui.realSystems.firstOrNull { realDifficultyOf(it.id) == ui.difficulty }?.let { system ->
+            DifficultyInfo(ui.difficulty, system.title, "${system.fieldCount} fields · ${system.tags.joinToString(" · ")}")
+        }
+        ?: DIFFICULTIES[1]
     Box(
         Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(28.dp).testTag("home-screen"),
         contentAlignment = Alignment.Center,
@@ -156,6 +173,9 @@ private fun HomeScreen(game: GameViewModel) {
                 letterSpacing = 5.sp,
                 modifier = Modifier.semantics { heading() },
             )
+            if (ui.realSystems.isNotEmpty()) {
+                ModeSwitch(real = ui.realMode, onSelect = game::setRealMode)
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { game.cycleDifficulty(-1) }, modifier = Modifier.semantics { contentDescription = "Previous difficulty" }.testTag("previous-difficulty")) { Text("‹", fontSize = 32.sp) }
                 // The source carries a detail string per difficulty but the home
@@ -166,7 +186,12 @@ private fun HomeScreen(game: GameViewModel) {
                     Text(
                         info.label,
                         style = MaterialTheme.typography.titleLarge.copy(fontFamily = MaterialTheme.typography.bodyLarge.fontFamily),
+                        textAlign = TextAlign.Center,
                     )
+                    // Real systems are picked by name, so they show what the board holds.
+                    if (ui.realMode) {
+                        Text(info.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                    }
                 }
                 IconButton(onClick = { game.cycleDifficulty(1) }, modifier = Modifier.semantics { contentDescription = "Next difficulty" }.testTag("next-difficulty")) { Text("›", fontSize = 32.sp) }
             }
@@ -174,14 +199,34 @@ private fun HomeScreen(game: GameViewModel) {
                 Button(onClick = { game.start(resume = false) }, modifier = Modifier.fillMaxWidth().height(52.dp).testTag("start-button")) { Text("Start") }
                 if (ui.difficulty in ui.resumableDifficulties) {
                     OutlinedButton(onClick = { game.start(resume = true) }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume-button")) { Text("Resume") }
-                } else {
-                    Spacer(Modifier.height(48.dp))
                 }
+                OutlinedButton(onClick = { drawingOpen = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Drawing practice") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 HomeAction("⚙", "Settings") { game.openPanel("settings") }
                 HomeAction("≡", "Rules") { game.openPanel("rules") }
                 HomeAction("●", "Statistics") { game.openPanel("statistics") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModeSwitch(real: Boolean, onSelect: (Boolean) -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(50)),
+    ) {
+        listOf(false to "Generated", true to "Real").forEach { (value, label) ->
+            val selected = value == real
+            Box(
+                Modifier
+                    .clickable(role = Role.Tab) { onSelect(value) }
+                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
+                    .semantics { this.selected = selected; contentDescription = "$label diagrams" }
+                    .testTag("mode-${label.lowercase()}")
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
+            ) {
+                Text(label, color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium)
             }
         }
     }
