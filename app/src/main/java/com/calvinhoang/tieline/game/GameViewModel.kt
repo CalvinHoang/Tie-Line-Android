@@ -33,7 +33,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.Instant
 
-private val difficulties: List<Difficulty> = listOf("easy", "normal", "hard")
+private val difficulties: List<Difficulty> = listOf("easy", "normal", "hard", "pb-sn")
 private const val PERSIST_DEBOUNCE_MILLISECONDS = 500L
 
 data class GameUiState(

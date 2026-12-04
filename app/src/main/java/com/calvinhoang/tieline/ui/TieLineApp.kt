@@ -39,6 +39,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +75,7 @@ private val DIFFICULTIES = listOf(
     DifficultyInfo("easy", "Easy", "Complete systems · simpler invariants"),
     DifficultyInfo("normal", "Normal", "Composed systems · smaller reaction budget"),
     DifficultyInfo("hard", "Hard", "Large systems · full invariant grammar"),
+    DifficultyInfo("pb-sn", "Lead–tin", "Real system · six phase fields"),
 )
 
 @Composable
@@ -135,6 +138,11 @@ private fun LifecycleTimerEffect(game: GameViewModel) {
 
 @Composable
 private fun HomeScreen(game: GameViewModel) {
+    var drawingOpen by rememberSaveable { mutableStateOf(false) }
+    if (drawingOpen) {
+        DrawingPractice { drawingOpen = false }
+        return
+    }
     val ui = game.state
     val info = DIFFICULTIES.first { it.id == ui.difficulty }
     Box(
@@ -174,9 +182,8 @@ private fun HomeScreen(game: GameViewModel) {
                 Button(onClick = { game.start(resume = false) }, modifier = Modifier.fillMaxWidth().height(52.dp).testTag("start-button")) { Text("Start") }
                 if (ui.difficulty in ui.resumableDifficulties) {
                     OutlinedButton(onClick = { game.start(resume = true) }, modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume-button")) { Text("Resume") }
-                } else {
-                    Spacer(Modifier.height(48.dp))
                 }
+                OutlinedButton(onClick = { drawingOpen = true }, modifier = Modifier.fillMaxWidth().height(48.dp)) { Text("Drawing practice") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 HomeAction("⚙", "Settings") { game.openPanel("settings") }
